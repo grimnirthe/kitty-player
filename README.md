@@ -13,6 +13,8 @@ Use Chrome. An in-app browser (from another app) will not install it or keep pla
 
 Chrome offers **Install app** once the page is loaded over HTTPS. If it never appears, update Chrome from the Play Store and reload once.
 
+On Violet Echoes the same app is at `/player/` (`https://violetechoes.ai/player/` and `https://violetechoes.vercel.app/player/`). Open that page in Chrome and use **Install app**. Songs still stay on the phone. A library already imported on another address does not come with you; add the songs again on this one. Rebuild that copy with `npm run build:echoes`.
+
 ### Keep music playing with the screen off
 
 Motorola’s battery features will pause Kitty Player if they treat it as idle.

@@ -1,3 +1,5 @@
+import { assetUrl } from '../lib/assetUrl'
+
 export interface SessionTrack {
   title: string
   artist: string
@@ -25,7 +27,7 @@ function artworkList(info: SessionTrack): MediaImage[] {
     })
   }
   images.push({
-    src: new URL('/pwa-512.png', location.href).href,
+    src: new URL(assetUrl('icon-face-512.png'), location.href).href,
     sizes: '512x512',
     type: 'image/png',
   })
