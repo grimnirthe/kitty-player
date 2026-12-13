@@ -1,10 +1,18 @@
 import { AUDIO_ACCEPT, isAudioFileName } from './audioKind'
 
+/** Android Chrome re-prompts for every saved file handle. Copies need no permission. */
+export function prefersAppCopies(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /Android/i.test(navigator.userAgent)
+}
+
 export function canPickFiles(): boolean {
+  if (prefersAppCopies()) return false
   return typeof window.showOpenFilePicker === 'function'
 }
 
 export function canPickDirectory(): boolean {
+  if (prefersAppCopies()) return false
   return typeof window.showDirectoryPicker === 'function'
 }
 

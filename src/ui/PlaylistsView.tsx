@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { displayArtist } from '../lib/group'
 import { usePlayer } from '../player/PlayerContext'
+import { Cover } from './bits'
 
 export function PlaylistsView() {
   const player = usePlayer()
@@ -85,6 +86,7 @@ export function PlaylistsView() {
           return (
             <li key={`${id}-${index}`} className="row" data-testid={`plist-${index}`}>
               <button type="button" className="row-main" onClick={() => void player.playTrack(id, playlist.trackIds)}>
+                <Cover track={track} />
                 <span>
                   <span className="row-title">{track.title}</span>
                   <span className="row-sub">{displayArtist(track)}</span>

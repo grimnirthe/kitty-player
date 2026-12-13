@@ -125,11 +125,6 @@ export async function getAudioBlob(id: string): Promise<Blob | undefined> {
   return database.get('audio', id)
 }
 
-export async function getHandle(id: string): Promise<FileSystemFileHandle | undefined> {
-  if (!database) return memory.handles.get(id)
-  return database.get('handles', id)
-}
-
 export async function getArtBlob(id: string): Promise<Blob | undefined> {
   if (!database) return memory.art.get(id)
   return database.get('art', id)
@@ -151,44 +146,27 @@ export function forgetArtUrl(id: string): void {
   artUrls.delete(id)
 }
 
+/** Swap a linked track for a private copy. Art and the track id stay. The file handle is dropped. */
+export async function replaceAudioWithCopy(track: Track, audio: Blob): Promise<void> {
+  const next: Track = { ...track, storage: 'copy', size: audio.size }
+  if (!database) {
+    memory.tracks.set(track.id, next)
+    memory.audio.set(track.id, audio)
+    memory.handles.delete(track.id)
+    return
+  }
+  const tx = database.transaction(['tracks', 'audio', 'handles'], 'readwrite')
+  await Promise.all([
+    tx.objectStore('tracks').put(next),
+    tx.objectStore('audio').put(audio, track.id),
+    tx.objectStore('handles').delete(track.id),
+    tx.done,
+  ])
+}
+
 export async function loadPlayable(track: Track): Promise<Blob | null> {
-  if (track.storage === 'copy') return (await getAudioBlob(track.id)) ?? null
-  const handle = await getHandle(track.id)
-  if (!handle) return null
-  try {
-    return await handle.getFile()
-  } catch {
-    return null
-  }
-}
-
-export async function anyHandleNeedsGrant(ids: string[]): Promise<boolean> {
-  for (const id of ids) {
-    const handle = await getHandle(id)
-    if (!handle) return true
-    try {
-      if (!handle.queryPermission) return true
-      const perm = await handle.queryPermission({ mode: 'read' })
-      if (perm !== 'granted') return true
-    } catch {
-      return true
-    }
-  }
-  return false
-}
-
-export async function regrantHandles(ids: string[]): Promise<boolean> {
-  for (const id of ids) {
-    const handle = await getHandle(id)
-    if (!handle?.requestPermission) return false
-    try {
-      const perm = await handle.requestPermission({ mode: 'read' })
-      if (perm !== 'granted') return false
-    } catch {
-      return false
-    }
-  }
-  return true
+  if (track.storage !== 'copy') return null
+  return (await getAudioBlob(track.id)) ?? null
 }
 
 export async function listPlaylists(): Promise<Playlist[]> {

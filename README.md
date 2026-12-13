@@ -33,8 +33,8 @@ Lock-screen and Bluetooth buttons (play, pause, next, previous) talk to Kitty Pl
 
 Tap **Add songs** or **Add folder**.
 
-- On a Moto G, Chrome usually cannot keep a live bookmark to the files you pick. Kitty Player saves a copy on the phone and says so on screen. That copy is what plays offline and with the screen locked. It uses phone storage.
-- If a browser can link the original file instead, Kitty Player stores that permission. After a restart it may ask you to allow access again. Tap **Allow music access**. Nothing is uploaded.
+- On a phone, Add songs and Add folder copy the music into Kitty Player. Playback does not ask Chrome for file permission. The dock shows how much those copies use.
+- Songs added earlier as links still make Chrome ask once per track. Tap **Re-import into app storage**, choose the folder they came from, and Kitty Player copies them. Playlists stay. Nothing is uploaded.
 
 Playlists, the queue, shuffle, and repeat are saved on the phone. You can reorder a playlist with Up and Down.
 

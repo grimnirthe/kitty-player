@@ -18,16 +18,18 @@ export function NowPlaying({ onClose }: { onClose: () => void }) {
       <button type="button" className="text-btn" onClick={onClose}>
         Close
       </button>
-      <div className={player.status === 'playing' ? 'stage playing' : 'stage'}>
-        <div className="ears" aria-hidden="true">
-          <i className="ear">
-            <span />
-          </i>
-          <i className="ear right">
-            <span />
-          </i>
+      <div className="stage-slot">
+        <div className={player.status === 'playing' ? 'stage playing' : 'stage'}>
+          <div className="ears" aria-hidden="true">
+            <i className="ear">
+              <span />
+            </i>
+            <i className="ear right">
+              <span />
+            </i>
+          </div>
+          <Cover track={track} className="stage-art" />
         </div>
-        <Cover track={track} className="stage-art" />
       </div>
       <h2 data-testid="now-title">{track.title}</h2>
       <p className="now-sub">
@@ -61,6 +63,17 @@ export function NowPlaying({ onClose }: { onClose: () => void }) {
           <span>{formatTime(player.duration)}</span>
         </span>
       </label>
+      <div className="transport transport-main">
+        <button type="button" data-testid="prev" aria-label="Previous" onClick={player.prev}>
+          Previous
+        </button>
+        <button type="button" className="play" data-testid="play-toggle" aria-label={player.status === 'playing' ? 'Pause' : 'Play'} onClick={() => void player.toggle()}>
+          {player.status === 'playing' ? <span className="pause-icon" /> : <PawIcon />}
+        </button>
+        <button type="button" data-testid="next" aria-label="Next" onClick={player.next}>
+          Next
+        </button>
+      </div>
       <div className="transport">
         <button
           type="button"
@@ -70,15 +83,6 @@ export function NowPlaying({ onClose }: { onClose: () => void }) {
           onClick={player.toggleShuffle}
         >
           Shuffle
-        </button>
-        <button type="button" data-testid="prev" aria-label="Previous" onClick={player.prev}>
-          Prev
-        </button>
-        <button type="button" className="play" data-testid="play-toggle" aria-label={player.status === 'playing' ? 'Pause' : 'Play'} onClick={() => void player.toggle()}>
-          {player.status === 'playing' ? <span className="pause-icon" /> : <PawIcon />}
-        </button>
-        <button type="button" data-testid="next" aria-label="Next" onClick={player.next}>
-          Next
         </button>
         <button type="button" className={player.queue.repeat !== 'off' ? 'on' : ''} aria-pressed={player.queue.repeat !== 'off'} data-testid="repeat" onClick={player.cycleRepeatMode}>
           {repeatLabel}

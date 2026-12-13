@@ -1,5 +1,6 @@
 import { displayArtist } from '../lib/group'
 import { usePlayer } from '../player/PlayerContext'
+import { Cover } from './bits'
 
 export function QueueView() {
   const player = usePlayer()
@@ -29,6 +30,7 @@ export function QueueView() {
           return (
             <li key={`${id}-${index}`} className={current ? 'row playing' : 'row'} data-testid={`queue-${index}`}>
               <button type="button" className="row-main" onClick={() => void player.playTrack(id, player.queue.ids)}>
+                <Cover track={track} />
                 <span>
                   <span className="row-title">
                     {current ? 'Now · ' : ''}

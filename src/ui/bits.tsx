@@ -52,14 +52,15 @@ export function Cover({
     }
   }, [track?.hasArt, track?.id])
 
+  const classes = ['cover', className].filter(Boolean).join(' ')
   if (!url) {
     return (
-      <span className={`cover placeholder ${className ?? ''}`}>
+      <span className={`placeholder ${classes}`}>
         <CatMark />
       </span>
     )
   }
-  return <img className={className} src={url} alt="" />
+  return <img className={classes} src={url} alt="" />
 }
 
 export function Sheet({

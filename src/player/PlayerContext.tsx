@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  anyHandleNeedsGrant,
   cachedArtUrl,
   deletePlaylist,
   deleteSuno,
@@ -24,14 +23,16 @@ import {
   putSuno,
   putTrackBundle,
   readPlayer,
-  regrantHandles,
+  replaceAudioWithCopy,
   rememberArtUrl,
   updateTrack,
   writePlayer,
   type SavedPlayer,
 } from '../db/db'
-import { titleFromFileName } from '../lib/audioKind'
+import { isAudioFileName, titleFromFileName } from '../lib/audioKind'
 import { readMetadataFile } from '../lib/metadata'
+import { prefersAppCopies } from '../lib/pickers'
+import { matchLinkedTrack } from '../lib/relink'
 import { probeDuration, shrinkImage } from '../lib/probe'
 import { PlaybackEngine } from './engine'
 import { bindSessionActions, publishPosition, publishSession } from './mediaSession'
@@ -73,10 +74,12 @@ interface PlayerContextValue {
   volume: number
   needsTap: boolean
   needsGrant: boolean
-  busy: string | null
+  importing: { current: number; total: number } | null
   toast: string | null
   activeSunoId: string | null
   storageNote: string
+  libraryBytes: number
+  linkedCount: number
   currentTrack: Track | null
   dismissToast: () => void
   addLocal: (items: LocalIngestItem[]) => Promise<void>
@@ -106,7 +109,7 @@ interface PlayerContextValue {
   removeSuno: (id: string) => Promise<void>
   openSuno: (id: string) => void
   closeSuno: () => void
-  regrant: () => Promise<void>
+  reimportFiles: (files: File[]) => Promise<void>
   noteArtwork: (id: string) => void
   artUrlFor: (id: string) => Promise<string | null>
 }
@@ -123,9 +126,9 @@ function storageSentence(tracks: Track[], memoryOnly: boolean): string {
   if (memoryOnly) return 'This browser blocked saved storage. Songs last until you close the tab.'
   const copies = tracks.some((track) => track.storage === 'copy')
   const links = tracks.some((track) => track.storage === 'handle')
-  if (copies && links) return 'Some songs are copies on this phone. Linked ones may ask for permission again.'
-  if (links) return 'Linked to the original files. Chrome may ask for permission again.'
-  if (copies) return 'Copies are saved on this phone.'
+  if (copies && links) return 'Some songs are in app storage. Linked ones still make Chrome ask.'
+  if (links) return 'These songs are still linked to files. Re-import them into app storage.'
+  if (copies) return 'Copies are saved in app storage.'
   return 'Nothing saved yet.'
 }
 
@@ -144,7 +147,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [volume, setVolumeState] = useState(1)
   const [needsTap, setNeedsTap] = useState(false)
   const [needsGrant, setNeedsGrant] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
+  const [importing, setImporting] = useState<{ current: number; total: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [activeSunoId, setActiveSunoId] = useState<string | null>(null)
   const [artStamp, setArtStamp] = useState(0)
@@ -255,7 +258,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (track.storage === 'handle') setNeedsGrant(true)
       flash(
         track.storage === 'handle'
-          ? 'Chrome needs permission to read that file. Tap Allow music access.'
+          ? 'That song is still linked. Re-import it into app storage so Chrome stops asking.'
           : 'That copy is missing. Add the song again.',
       )
       return
@@ -407,8 +410,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           resumeRef.current = { id: ids[index], position: saved.position }
         }
       }
-      const handleIds = trackList.filter((track) => track.storage === 'handle').map((track) => track.id)
-      if (handleIds.length) setNeedsGrant(await anyHandleNeedsGrant(handleIds))
+      if (trackList.some((track) => track.storage === 'handle')) setNeedsGrant(true)
       try {
         const estimate = await navigator.storage?.estimate?.()
         if (!cancel && estimate?.usage != null) setStorageBytes(estimate.usage)
@@ -550,9 +552,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     let failed = 0
     const existing = new Set(tracksRef.current.map((track) => track.dedupeKey))
     const created: Track[] = []
+    const total = audioItems.length
     for (let i = 0; i < audioItems.length; i += 1) {
       const item = audioItems[i]
-      setBusy(`Saving ${i + 1} of ${audioItems.length}`)
+      setImporting({ current: i + 1, total })
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 16)
+      })
       const key = `${item.file.name}::${item.file.size}`
       if (existing.has(key)) {
         skipped += 1
@@ -582,12 +588,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           mime: item.file.type || 'audio/*',
           size: item.file.size,
           dedupeKey: key,
-          storage: item.handle ? 'handle' : 'copy',
+          storage: item.handle && !prefersAppCopies() ? 'handle' : 'copy',
           hasArt: Boolean(art),
           artMime,
           addedAt: Date.now(),
         }
-        await putTrackBundle(track, item.handle ? null : item.file, item.handle ?? null, art)
+        const link = track.storage === 'handle'
+        await putTrackBundle(track, link ? null : item.file, link ? (item.handle ?? null) : null, art)
         existing.add(key)
         created.push(track)
         added += 1
@@ -607,7 +614,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       tracksRef.current = nextTracks
       setTracks(nextTracks)
     }
-    setBusy(null)
+    setImporting(null)
     if (added && navigator.storage?.persist) {
       try {
         setPersisted(await navigator.storage.persist())
@@ -625,6 +632,51 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (skipped) parts.push(`${skipped} already saved`)
     if (failed) parts.push(`${failed} could not be read`)
     flash(parts.join(' · '))
+  }
+
+  const reimportFiles = async (files: File[]) => {
+    const audioFiles = files.filter((file) => file.size > 0 && (isAudioFileName(file.name) || file.type.startsWith('audio/')))
+    const linked = tracksRef.current.filter((track) => track.storage === 'handle')
+    if (linked.length === 0) {
+      flash('Every song is already in app storage.')
+      return
+    }
+    if (audioFiles.length === 0) {
+      flash('No audio files in that folder.')
+      return
+    }
+    const claimed = new Set<string>()
+    let copied = 0
+    setImporting({ current: 0, total: linked.length })
+    for (const file of audioFiles) {
+      const hit = matchLinkedTrack(file, linked, claimed)
+      if (!hit) continue
+      const track = linked.find((item) => item.id === hit.id)
+      if (!track) continue
+      claimed.add(track.id)
+      copied += 1
+      setImporting({ current: copied, total: linked.length })
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 16)
+      })
+      const next: Track = { ...track, storage: 'copy', size: file.size }
+      await replaceAudioWithCopy(next, file)
+      const list = tracksRef.current.map((item) => (item.id === next.id ? next : item))
+      tracksRef.current = list
+      setTracks(list)
+    }
+    setImporting(null)
+    const left = tracksRef.current.filter((track) => track.storage === 'handle').length
+    setNeedsGrant(left > 0)
+    try {
+      const estimate = await navigator.storage?.estimate?.()
+      if (estimate?.usage != null) setStorageBytes(estimate.usage)
+    } catch {
+      // Ignore.
+    }
+    if (copied === 0) flash('None of those files matched the linked songs. Pick the folder they came from.')
+    else if (left === 0) flash(`Copied ${copied} songs into app storage. Chrome will not ask again.`)
+    else flash(`Copied ${copied} songs into app storage. ${left} are still linked.`)
   }
 
   const removeTrack = async (id: string) => {
@@ -694,10 +746,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       volume,
       needsTap,
       needsGrant,
-      busy,
+      importing,
       toast,
       activeSunoId,
       storageNote: storageSentence(tracks, memoryOnly),
+      libraryBytes: tracks.reduce((sum, track) => sum + (track.storage === 'copy' ? track.size : 0), 0),
+      linkedCount: tracks.filter((track) => track.storage === 'handle').length,
       currentTrack: active,
       dismissToast: () => setToast(null),
       addLocal,
@@ -897,12 +951,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setActiveSunoId(id)
       },
       closeSuno: () => setActiveSunoId(null),
-      regrant: async () => {
-        const ids = tracksRef.current.filter((track) => track.storage === 'handle').map((track) => track.id)
-        const ok = await regrantHandles(ids)
-        setNeedsGrant(!ok)
-        flash(ok ? 'Music access granted.' : 'Chrome still has not allowed every linked file.')
-      },
+      reimportFiles,
       noteArtwork: (id) => {
         if (notedArt.current.has(id)) return
         notedArt.current.add(id)
@@ -936,7 +985,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     volume,
     needsTap,
     needsGrant,
-    busy,
+    importing,
     toast,
     activeSunoId,
   ])

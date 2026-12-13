@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { titleFromFileName } from '../src/lib/audioKind'
+import { matchLinkedTrack } from '../src/lib/relink'
 import { groupAlbums } from '../src/lib/group'
 import { parseMetadata } from '../src/lib/metadata'
 import {
@@ -184,5 +185,28 @@ describe('albums', () => {
     ])
     expect(albums).toHaveLength(1)
     expect(albums[0].trackIds).toEqual(['1', '2'])
+  })
+})
+
+describe('relink', () => {
+  const linked = [
+    { id: 'a', fileName: 'Song.mp3', size: 10 },
+    { id: 'b', fileName: 'Folder/Song.mp3', size: 20 },
+    { id: 'c', fileName: 'Only.wav', size: 5 },
+  ]
+
+  it('matches name and size when several files share a name', () => {
+    const claimed = new Set<string>()
+    expect(matchLinkedTrack({ name: 'Song.mp3', size: 20 }, linked, claimed)?.id).toBe('b')
+    claimed.add('b')
+    expect(matchLinkedTrack({ name: 'song.mp3', size: 10 }, linked, claimed)?.id).toBe('a')
+  })
+
+  it('matches a unique name even when the size changed', () => {
+    expect(matchLinkedTrack({ name: 'only.wav', size: 99 }, linked, new Set())?.id).toBe('c')
+  })
+
+  it('does not guess when the name is shared and the size matches none', () => {
+    expect(matchLinkedTrack({ name: 'Song.mp3', size: 99 }, linked, new Set())).toBeUndefined()
   })
 })

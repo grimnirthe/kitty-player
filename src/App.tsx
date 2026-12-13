@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatBytes } from './lib/format'
+import { filesFromInput } from './lib/pickers'
 import { PlayerProvider, usePlayer } from './player/PlayerContext'
 import { listenForAppUpdate } from './pwa'
 import { CatMark } from './ui/bits'
@@ -37,6 +38,7 @@ function Shell() {
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null)
   const [hideInstall, setHideInstall] = useState(() => localStorage.getItem('kitty-install-dismissed') === '1')
   const [update, setUpdate] = useState<(() => void) | null>(null)
+  const reimportRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => listenForAppUpdate((apply) => setUpdate(() => apply)), [])
 
@@ -79,12 +81,38 @@ function Shell() {
         </button>
       </header>
 
-      {player.needsGrant && (
-        <div className="banner" data-testid="permission-banner">
-          <p>Chrome needs permission again for linked songs. Copies saved on this phone are ready.</p>
-          <button type="button" onClick={() => void player.regrant()}>
-            Allow music access
+      {player.linkedCount > 0 && (
+        <div className="banner" data-testid="reimport-banner">
+          <p>
+            {player.linkedCount} songs are linked to files, so Chrome asks for each one. Re-import them into Kitty
+            Player. Playlists stay as they are.
+          </p>
+          <button
+            type="button"
+            data-testid="reimport"
+            disabled={Boolean(player.importing)}
+            onClick={() => reimportRef.current?.click()}
+          >
+            Re-import into app storage
           </button>
+          <input
+            ref={(node) => {
+              reimportRef.current = node
+              if (node) {
+                node.setAttribute('webkitdirectory', '')
+                node.setAttribute('directory', '')
+              }
+            }}
+            className="file-input"
+            data-testid="reimport-input"
+            type="file"
+            multiple
+            onChange={(event) => {
+              const files = filesFromInput(event.target.files)
+              event.target.value = ''
+              void player.reimportFiles(files)
+            }}
+          />
         </div>
       )}
       {player.needsTap && (
@@ -144,21 +172,29 @@ function Shell() {
           </button>
         )}
         {player.currentTrack && (
-          <button type="button" className="mini" onClick={() => setNow(true)}>
-            <span>
+          <div className="mini">
+            <button type="button" className="mini-open" onClick={() => setNow(true)}>
               <strong data-testid="mini-title">{player.currentTrack.title}</strong>
               <em>{player.status === 'playing' ? 'Playing' : 'Paused'}</em>
-            </span>
-            <span
-              className="mini-play"
-              onClick={(event) => {
-                event.stopPropagation()
-                void player.toggle()
-              }}
-            >
-              {player.status === 'playing' ? 'Pause' : 'Play'}
-            </span>
-          </button>
+            </button>
+            <div className="mini-controls">
+              <button type="button" data-testid="mini-prev" aria-label="Previous" onClick={() => player.prev()}>
+                Prev
+              </button>
+              <button
+                type="button"
+                className="mini-play"
+                data-testid="mini-play"
+                aria-label={player.status === 'playing' ? 'Pause' : 'Play'}
+                onClick={() => void player.toggle()}
+              >
+                {player.status === 'playing' ? 'Pause' : 'Play'}
+              </button>
+              <button type="button" data-testid="mini-next" aria-label="Next" onClick={() => player.next()}>
+                Next
+              </button>
+            </div>
+          </div>
         )}
         <nav className="tabs">
           {(
@@ -182,8 +218,7 @@ function Shell() {
           ))}
         </nav>
         <p className="dock-meta">
-          {player.storageBytes != null ? `${formatBytes(player.storageBytes)} in this browser` : 'On this phone'}
-          {player.busy ? ` · ${player.busy}` : ''}
+          {formatBytes(player.libraryBytes)} in app storage
         </p>
       </footer>
 
