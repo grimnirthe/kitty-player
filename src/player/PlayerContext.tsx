@@ -799,6 +799,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const current = queueRef.current
         const moved = moveQueueItem(current.ids, current.index, from, to)
         commitQueue({ ...current, ids: moved.ids, index: moved.index })
+        if (statusRef.current !== 'idle') void primeFrom(moved.ids, moved.index)
       },
       removeFromQueue: (index) => {
         const current = queueRef.current
