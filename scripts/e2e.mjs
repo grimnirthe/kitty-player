@@ -43,6 +43,8 @@ const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
 const errors = []
 page.on('pageerror', (error) => errors.push(String(error)))
 await page.goto(process.env.KITTY_URL || 'http://127.0.0.1:5173/', { waitUntil: 'networkidle' })
+const splash = page.getByTestId('splash')
+if (await splash.count()) await splash.click()
 await page.getByRole('button', { name: 'Not now' }).click()
 await page.getByTestId('file-input').setInputFiles([fileURLToPath(alpha), fileURLToPath(beta)])
 await page.locator('.row-main', { hasText: 'Alpha Tune' }).waitFor()

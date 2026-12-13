@@ -1,0 +1,74 @@
+import { useEffect, useRef, useState } from 'react'
+
+let splashConsumed = false
+
+export function shouldShowSplash(): boolean {
+  return !splashConsumed
+}
+
+export function LaunchSplash({ onDone }: { onDone: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const finished = useRef(false)
+  const [fading, setFading] = useState(false)
+
+  const finish = () => {
+    if (finished.current) return
+    finished.current = true
+    splashConsumed = true
+    const video = videoRef.current
+    if (video) video.pause()
+    setFading(true)
+  }
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    const onTime = () => {
+      if (video.currentTime >= 3) finish()
+    }
+    video.addEventListener('timeupdate', onTime)
+    const start = async () => {
+      try {
+        video.muted = false
+        await video.play()
+      } catch {
+        try {
+          video.muted = true
+          await video.play()
+        } catch {
+          finish()
+        }
+      }
+    }
+    void start()
+    const cap = window.setTimeout(finish, 3600)
+    return () => {
+      video.removeEventListener('timeupdate', onTime)
+      window.clearTimeout(cap)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!fading) return
+    const timer = window.setTimeout(onDone, 480)
+    return () => window.clearTimeout(timer)
+  }, [fading, onDone])
+
+  return (
+    <button
+      type="button"
+      className={fading ? 'splash out' : 'splash'}
+      data-testid="splash"
+      aria-label="Skip intro"
+      onClick={finish}
+    >
+      <video
+        ref={videoRef}
+        poster="/splash/aurora.webp"
+        playsInline
+        preload="auto"
+        src="/splash/aurora.mp4"
+      />
+    </button>
+  )
+}

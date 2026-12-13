@@ -74,6 +74,7 @@ interface PlayerContextValue {
   volume: number
   needsTap: boolean
   needsGrant: boolean
+  visualizer: boolean
   importing: { current: number; total: number } | null
   toast: string | null
   activeSunoId: string | null
@@ -110,6 +111,8 @@ interface PlayerContextValue {
   openSuno: (id: string) => void
   closeSuno: () => void
   reimportFiles: (files: File[]) => Promise<void>
+  setVisualizer: (on: boolean) => void
+  sampleVisualizer: () => number[] | null
   noteArtwork: (id: string) => void
   artUrlFor: (id: string) => Promise<string | null>
 }
@@ -147,6 +150,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [volume, setVolumeState] = useState(1)
   const [needsTap, setNeedsTap] = useState(false)
   const [needsGrant, setNeedsGrant] = useState(false)
+  const [visualizer, setVisualizerOn] = useState(false)
   const [importing, setImporting] = useState<{ current: number; total: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [activeSunoId, setActiveSunoId] = useState<string | null>(null)
@@ -746,6 +750,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       volume,
       needsTap,
       needsGrant,
+      visualizer,
       importing,
       toast,
       activeSunoId,
@@ -952,6 +957,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       closeSuno: () => setActiveSunoId(null),
       reimportFiles,
+      setVisualizer: (on: boolean) => {
+        setVisualizerOn(on)
+        engineRef.current?.setVisualizer(on)
+      },
+      sampleVisualizer: () => engineRef.current?.levels() ?? null,
       noteArtwork: (id) => {
         if (notedArt.current.has(id)) return
         notedArt.current.add(id)
@@ -985,6 +995,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     volume,
     needsTap,
     needsGrant,
+    visualizer,
     importing,
     toast,
     activeSunoId,

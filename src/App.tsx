@@ -6,6 +6,7 @@ import { listenForAppUpdate } from './pwa'
 import { CatMark } from './ui/bits'
 import { LibraryView } from './ui/LibraryView'
 import { NowPlaying } from './ui/NowPlaying'
+import { LaunchSplash, shouldShowSplash } from './ui/Splash'
 import { PlaylistsView } from './ui/PlaylistsView'
 import { QueueView } from './ui/QueueView'
 import { SunoView } from './ui/SunoView'
@@ -34,6 +35,7 @@ function Shell() {
   const player = usePlayer()
   const [tab, setTab] = useState<Tab>('library')
   const [now, setNow] = useState(false)
+  const [splash, setSplash] = useState(shouldShowSplash)
   const nowRef = useRef(false)
   nowRef.current = now
   const [setup, setSetup] = useState(false)
@@ -43,6 +45,29 @@ function Shell() {
   const reimportRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => listenForAppUpdate((apply) => setUpdate(() => apply)), [])
+
+  useEffect(() => {
+    const onHide = () => document.documentElement.classList.toggle('is-hidden', document.hidden)
+    onHide()
+    document.addEventListener('visibilitychange', onHide)
+    return () => document.removeEventListener('visibilitychange', onHide)
+  }, [])
+
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const onDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Element) || !target.closest('button')) return
+      const paw = document.createElement('span')
+      paw.className = 'paw-ripple'
+      paw.style.left = `${event.clientX}px`
+      paw.style.top = `${event.clientY}px`
+      document.body.append(paw)
+      paw.addEventListener('animationend', () => paw.remove())
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [])
 
   useEffect(() => {
     const onPop = () => {
@@ -88,8 +113,18 @@ function Shell() {
 
   const showInstall = !hideInstall && !isStandalone()
 
+  const tabs = [
+    ['library', 'Library'],
+    ['playlists', 'Playlists'],
+    ['suno', 'Suno'],
+    ['queue', 'Queue'],
+  ] as const
+  const tabIndex = Math.max(0, tabs.findIndex(([id]) => id === tab))
+
   return (
     <div className="app">
+      <div className="stars" aria-hidden="true" />
+      {splash && <LaunchSplash onDone={() => setSplash(false)} />}
       <header className="top">
         <div className="brand">
           <CatMark className="logo" />
@@ -218,15 +253,9 @@ function Shell() {
             </div>
           </div>
         )}
-        <nav className="tabs">
-          {(
-            [
-              ['library', 'Library'],
-              ['playlists', 'Playlists'],
-              ['suno', 'Suno'],
-              ['queue', 'Queue'],
-            ] as const
-          ).map(([id, label]) => (
+        <nav className="tabs" style={{ ['--tab' as string]: tabIndex }}>
+          <span className="tab-pill" aria-hidden="true" />
+          {tabs.map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -262,6 +291,15 @@ function Shell() {
               <li>Leave Battery saver and Extreme power saver off while you listen. In recent apps, lock Kitty Player so a swipe doesn’t close it.</li>
             </ol>
             <p>Lock-screen and Bluetooth buttons use the phone’s media controls. Local songs are lined up before the current one ends. Suno songs stay in Suno’s player and do not join that queue.</p>
+            <button
+              type="button"
+              data-testid="viz-toggle"
+              aria-pressed={player.visualizer}
+              onClick={() => player.setVisualizer(!player.visualizer)}
+            >
+              Cover visualizer: {player.visualizer ? 'On' : 'Off'}
+            </button>
+            <p>Off by default. Turning it on routes sound through the browser’s audio graph, which can stop playback when the screen is off. Turn it off to use the normal player again.</p>
           </div>
         </Sheet>
       )}

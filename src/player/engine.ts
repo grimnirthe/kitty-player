@@ -23,6 +23,9 @@ export class PlaybackEngine {
   private primedId: string | null = null
   private primedUrl: string | null = null
   private disposed = false
+  private audioCtx: AudioContext | null = null
+  private analyser: AnalyserNode | null = null
+  private vizSources: MediaElementAudioSourceNode[] = []
 
   constructor(
     host: HTMLElement,
@@ -148,8 +151,91 @@ export class PlaybackEngine {
     return this.active.ended
   }
 
+  /** Route playback through Web Audio only while the cover visualizer is on. */
+  setVisualizer(on: boolean): void {
+    if (this.disposed) return
+    if (on) this.attachVisualizer()
+    else this.detachVisualizer()
+  }
+
+  levels(): number[] | null {
+    if (!this.analyser) return null
+    const raw = new Uint8Array(this.analyser.frequencyBinCount)
+    this.analyser.getByteFrequencyData(raw)
+    const bars = 22
+    const step = Math.max(1, Math.floor(raw.length / bars))
+    const out: number[] = []
+    for (let i = 0; i < bars; i += 1) {
+      out.push(raw[Math.min(raw.length - 1, i * step)] / 255)
+    }
+    return out
+  }
+
+  private attachVisualizer(): void {
+    if (this.audioCtx) return
+    const ctx = new AudioContext()
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 64
+    analyser.smoothingTimeConstant = 0.8
+    const hook = (el: HTMLAudioElement) => {
+      const source = ctx.createMediaElementSource(el)
+      source.connect(analyser)
+      this.vizSources.push(source)
+    }
+    hook(this.active)
+    hook(this.standby)
+    analyser.connect(ctx.destination)
+    void ctx.resume()
+    this.audioCtx = ctx
+    this.analyser = analyser
+  }
+
+  private detachVisualizer(): void {
+    if (!this.audioCtx) return
+    const host = this.active.parentElement
+    const src = this.active.currentSrc || this.active.getAttribute('src') || ''
+    const time = this.active.currentTime || 0
+    const playing = !this.active.paused && !this.active.ended && src.length > 0
+    const primedId = this.primedId
+    const primedUrl = this.primedUrl
+    this.vizSources = []
+    this.analyser = null
+    const ctx = this.audioCtx
+    this.audioCtx = null
+    this.active.remove()
+    this.standby.remove()
+    void ctx.close()
+    if (!host) return
+    this.active = this.mount(host)
+    this.standby = this.mount(host)
+    this.standby.volume = 0
+    this.active.volume = this.volume
+    this.primedId = null
+    this.primedUrl = null
+    if (src) {
+      this.currentUrl = src
+      this.active.src = src
+      const place = () => {
+        if (time > 0) {
+          try {
+            this.active.currentTime = time
+          } catch {
+            // Metadata may not be ready yet.
+          }
+        }
+      }
+      this.active.addEventListener('loadedmetadata', place, { once: true })
+      if (playing) void this.active.play().then(place).catch(() => this.handlers.onStall())
+    }
+    if (primedId && primedUrl) this.prime(primedId, primedUrl)
+  }
+
   dispose(): void {
     this.disposed = true
+    this.vizSources = []
+    this.analyser = null
+    void this.audioCtx?.close()
+    this.audioCtx = null
     for (const el of [this.active, this.standby]) {
       el.pause()
       el.removeAttribute('src')
