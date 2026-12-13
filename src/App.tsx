@@ -34,6 +34,8 @@ function Shell() {
   const player = usePlayer()
   const [tab, setTab] = useState<Tab>('library')
   const [now, setNow] = useState(false)
+  const nowRef = useRef(false)
+  nowRef.current = now
   const [setup, setSetup] = useState(false)
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null)
   const [hideInstall, setHideInstall] = useState(() => localStorage.getItem('kitty-install-dismissed') === '1')
@@ -41,6 +43,26 @@ function Shell() {
   const reimportRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => listenForAppUpdate((apply) => setUpdate(() => apply)), [])
+
+  useEffect(() => {
+    const onPop = () => {
+      if (nowRef.current) setNow(false)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const openNow = () => {
+    if (nowRef.current) return
+    history.pushState({ kittyNow: true }, '')
+    setNow(true)
+  }
+
+  const closeNow = () => {
+    if (!nowRef.current) return
+    setNow(false)
+    if (history.state?.kittyNow) history.back()
+  }
 
   useEffect(() => {
     const onPrompt = (event: Event) => {
@@ -173,7 +195,7 @@ function Shell() {
         )}
         {player.currentTrack && (
           <div className="mini">
-            <button type="button" className="mini-open" onClick={() => setNow(true)}>
+            <button type="button" className="mini-open" data-testid="mini-open" aria-label="Open now playing" onClick={openNow}>
               <strong data-testid="mini-title">{player.currentTrack.title}</strong>
               <em>{player.status === 'playing' ? 'Playing' : 'Paused'}</em>
             </button>
@@ -222,7 +244,7 @@ function Shell() {
         </p>
       </footer>
 
-      {now && player.currentTrack && <NowPlaying onClose={() => setNow(false)} />}
+      {now && player.currentTrack && <NowPlaying onClose={closeNow} />}
       {player.toast && (
         <div className="toast" role="status" data-testid="toast">
           {player.toast}

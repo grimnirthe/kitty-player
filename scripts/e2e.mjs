@@ -80,7 +80,7 @@ const session = await page.evaluate(() => ({
 if (session.title !== 'Beta Tune' || session.state !== 'playing' || !session.paused) {
   throw new Error(`Queue stalled: ${JSON.stringify(session)}`)
 }
-await page.getByRole('button', { name: 'Close' }).click()
+await page.getByRole('button', { name: 'Back' }).click()
 
 await page.getByTestId('tab-playlists').click()
 await page.getByTestId('playlist-name').fill('Night Drive')
