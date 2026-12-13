@@ -7,7 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'pwa-192.png', 'pwa-512.png', 'splash/aurora.webp', 'splash/aurora.mp4'],
+      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'icon-face-192.png', 'icon-face-512.png', 'splash/aurora.webp', 'splash/aurora.mp4'],
       manifest: {
         name: 'Kitty Player',
         short_name: 'Kitty',
@@ -21,13 +21,13 @@ export default defineConfig({
         lang: 'en',
         categories: ['music', 'entertainment'],
         icons: [
-          { src: 'pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-          { src: 'icon-1024.png', sizes: '1024x1024', type: 'image/png', purpose: 'any' },
-          { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-          { src: 'icon-maskable-1024.png', sizes: '1024x1024', type: 'image/png', purpose: 'maskable' },
-          { src: 'icon-monochrome-512.png', sizes: '512x512', type: 'image/png', purpose: 'monochrome' },
-          { src: 'icon-monochrome-1024.png', sizes: '1024x1024', type: 'image/png', purpose: 'monochrome' },
+          { src: 'icon-face-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icon-face-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icon-face-1024.png', sizes: '1024x1024', type: 'image/png', purpose: 'any' },
+          { src: 'icon-face-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'icon-face-maskable-1024.png', sizes: '1024x1024', type: 'image/png', purpose: 'maskable' },
+          { src: 'icon-face-mono-512.png', sizes: '512x512', type: 'image/png', purpose: 'monochrome' },
+          { src: 'icon-face-mono-1024.png', sizes: '1024x1024', type: 'image/png', purpose: 'monochrome' },
         ],
       },
       workbox: {
