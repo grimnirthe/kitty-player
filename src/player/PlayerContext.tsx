@@ -1,0 +1,950 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  anyHandleNeedsGrant,
+  cachedArtUrl,
+  deletePlaylist,
+  deleteSuno,
+  deleteTrackBundle,
+  getArtBlob,
+  initDb,
+  isMemoryOnly,
+  listPlaylists,
+  listSuno,
+  listTracks,
+  loadPlayable,
+  putPlaylist,
+  putSuno,
+  putTrackBundle,
+  readPlayer,
+  regrantHandles,
+  rememberArtUrl,
+  updateTrack,
+  writePlayer,
+  type SavedPlayer,
+} from '../db/db'
+import { titleFromFileName } from '../lib/audioKind'
+import { readMetadataFile } from '../lib/metadata'
+import { probeDuration, shrinkImage } from '../lib/probe'
+import { PlaybackEngine } from './engine'
+import { bindSessionActions, publishPosition, publishSession } from './mediaSession'
+import {
+  applyShuffle,
+  autoAdvance,
+  cycleRepeat,
+  emptyQueue,
+  moveItem,
+  moveQueueItem,
+  peekAutoNext,
+  removeIdEverywhere,
+  removeQueueAt,
+  skipNext,
+  skipPrev,
+  type QueueModel,
+  type RepeatMode,
+} from './queue'
+import { sunoSource } from '../sources/suno'
+import type { Playlist, SunoSong, Track } from '../types'
+
+export interface LocalIngestItem {
+  file: File
+  handle?: FileSystemFileHandle
+}
+
+interface PlayerContextValue {
+  ready: boolean
+  memoryOnly: boolean
+  persisted: boolean | null
+  storageBytes: number | null
+  tracks: Track[]
+  playlists: Playlist[]
+  suno: SunoSong[]
+  queue: QueueModel
+  status: 'idle' | 'playing' | 'paused'
+  currentTime: number
+  duration: number
+  volume: number
+  needsTap: boolean
+  needsGrant: boolean
+  busy: string | null
+  toast: string | null
+  activeSunoId: string | null
+  storageNote: string
+  currentTrack: Track | null
+  dismissToast: () => void
+  addLocal: (items: LocalIngestItem[]) => Promise<void>
+  removeTrack: (id: string) => Promise<void>
+  updateTrackDetails: (id: string, patch: Pick<Track, 'title' | 'artist' | 'album'>) => Promise<void>
+  playTrack: (id: string, queueIds?: string[]) => Promise<void>
+  toggle: () => Promise<void>
+  next: () => void
+  prev: () => void
+  seek: (seconds: number) => void
+  setVolume: (volume: number) => void
+  toggleShuffle: () => void
+  cycleRepeatMode: () => void
+  moveQueue: (from: number, to: number) => void
+  removeFromQueue: (index: number) => void
+  clearQueue: () => void
+  enqueue: (id: string) => void
+  playNext: (id: string) => void
+  createPlaylist: (name: string) => Promise<string | null>
+  renamePlaylist: (id: string, name: string) => Promise<void>
+  deletePlaylistById: (id: string) => Promise<void>
+  addToPlaylist: (playlistId: string, trackIds: string[]) => Promise<void>
+  removeFromPlaylist: (playlistId: string, index: number) => Promise<void>
+  movePlaylistTrack: (playlistId: string, from: number, to: number) => Promise<void>
+  addSunoLink: (input: string) => Promise<string | null>
+  renameSuno: (id: string, title: string) => Promise<void>
+  removeSuno: (id: string) => Promise<void>
+  openSuno: (id: string) => void
+  closeSuno: () => void
+  regrant: () => Promise<void>
+  noteArtwork: (id: string) => void
+  artUrlFor: (id: string) => Promise<string | null>
+}
+
+const PlayerContext = createContext<PlayerContextValue | null>(null)
+
+export function usePlayer(): PlayerContextValue {
+  const value = useContext(PlayerContext)
+  if (!value) throw new Error('Player is not ready')
+  return value
+}
+
+function storageSentence(tracks: Track[], memoryOnly: boolean): string {
+  if (memoryOnly) return 'This browser blocked saved storage. Songs last until you close the tab.'
+  const copies = tracks.some((track) => track.storage === 'copy')
+  const links = tracks.some((track) => track.storage === 'handle')
+  if (copies && links) return 'Some songs are copies on this phone. Linked ones may ask for permission again.'
+  if (links) return 'Linked to the original files. Chrome may ask for permission again.'
+  if (copies) return 'Copies are saved on this phone.'
+  return 'Nothing saved yet.'
+}
+
+export function PlayerProvider({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false)
+  const [memoryOnly, setMemoryOnly] = useState(false)
+  const [persisted, setPersisted] = useState<boolean | null>(null)
+  const [storageBytes, setStorageBytes] = useState<number | null>(null)
+  const [tracks, setTracks] = useState<Track[]>([])
+  const [playlists, setPlaylists] = useState<Playlist[]>([])
+  const [suno, setSuno] = useState<SunoSong[]>([])
+  const [queue, setQueue] = useState<QueueModel>(emptyQueue())
+  const [status, setStatus] = useState<'idle' | 'playing' | 'paused'>('idle')
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [volume, setVolumeState] = useState(1)
+  const [needsTap, setNeedsTap] = useState(false)
+  const [needsGrant, setNeedsGrant] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [activeSunoId, setActiveSunoId] = useState<string | null>(null)
+  const [artStamp, setArtStamp] = useState(0)
+
+  const tracksRef = useRef(tracks)
+  const queueRef = useRef(queue)
+  const playlistsRef = useRef(playlists)
+  const sunoRef = useRef(suno)
+  const statusRef = useRef(status)
+  const volumeRef = useRef(volume)
+  const snapshotRef = useRef<string[] | null>(null)
+  const positionRef = useRef(0)
+  const engineRef = useRef<PlaybackEngine | null>(null)
+  const urls = useRef(new Map<string, string>())
+  const loadedId = useRef<string | null>(null)
+  const notedArt = useRef(new Set<string>())
+  const failStreak = useRef(0)
+  const resumeRef = useRef<{ id: string; position: number } | null>(null)
+  const toastTimer = useRef(0)
+  const persistTimer = useRef(0)
+  const lastPosPublish = useRef(0)
+  const endedRef = useRef<() => void>(() => {})
+  const errorRef = useRef<() => void>(() => {})
+  const timeRef = useRef<(current: number, length: number) => void>(() => {})
+  const actionsRef = useRef({
+    play: () => {},
+    pause: () => {},
+    next: () => {},
+    prev: () => {},
+    seekBy: (_delta: number) => {},
+    seekTo: (_time: number) => {},
+  })
+
+  tracksRef.current = tracks
+  queueRef.current = queue
+  playlistsRef.current = playlists
+  sunoRef.current = suno
+  statusRef.current = status
+  volumeRef.current = volume
+
+  const flash = (message: string) => {
+    setToast(message)
+    window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(null), 4600)
+  }
+
+  const schedulePersist = () => {
+    window.clearTimeout(persistTimer.current)
+    persistTimer.current = window.setTimeout(() => {
+      const current = queueRef.current
+      const payload: SavedPlayer = {
+        queueIds: current.ids,
+        index: current.index,
+        shuffle: current.shuffle,
+        repeat: current.repeat,
+        volume: volumeRef.current,
+        position: positionRef.current,
+        shuffleSnapshot: snapshotRef.current,
+      }
+      void writePlayer(payload)
+    }, 180)
+  }
+
+  const commitQueue = (next: QueueModel, snapshot = snapshotRef.current) => {
+    queueRef.current = next
+    snapshotRef.current = snapshot
+    setQueue(next)
+    schedulePersist()
+  }
+
+  const remember = (id: string, blob: Blob) => {
+    const existing = urls.current.get(id)
+    if (existing) return existing
+    const url = URL.createObjectURL(blob)
+    urls.current.set(id, url)
+    return url
+  }
+
+  const primeFrom = async (ids: string[], index: number) => {
+    const engine = engineRef.current
+    if (!engine) return
+    const nextIndex = peekAutoNext({ ...queueRef.current, ids, index })
+    if (nextIndex == null) {
+      engine.prime(null)
+      return
+    }
+    const nextId = ids[nextIndex]
+    const track = tracksRef.current.find((item) => item.id === nextId)
+    if (!track) {
+      engine.prime(null)
+      return
+    }
+    const blob = await loadPlayable(track)
+    if (!blob) {
+      engine.prime(null)
+      return
+    }
+    engine.prime(nextId, remember(nextId, blob))
+  }
+
+  const startAt = async (ids: string[], index: number) => {
+    const id = ids[index]
+    const track = tracksRef.current.find((item) => item.id === id)
+    const engine = engineRef.current
+    if (!track || !engine) return
+    const blob = await loadPlayable(track)
+    if (!blob) {
+      if (track.storage === 'handle') setNeedsGrant(true)
+      flash(
+        track.storage === 'handle'
+          ? 'Chrome needs permission to read that file. Tap Allow music access.'
+          : 'That copy is missing. Add the song again.',
+      )
+      return
+    }
+    try {
+      await engine.playUrl(remember(id, blob))
+      loadedId.current = id
+      failStreak.current = 0
+      setNeedsTap(false)
+      setStatus('playing')
+      statusRef.current = 'playing'
+      const resume = resumeRef.current
+      if (resume && resume.id === id && resume.position > 1) {
+        engine.seek(resume.position)
+        setCurrentTime(resume.position)
+        resumeRef.current = null
+      }
+      await primeFrom(ids, index)
+    } catch {
+      setNeedsTap(true)
+      setStatus('paused')
+      statusRef.current = 'paused'
+    }
+  }
+
+  endedRef.current = () => {
+    const current = queueRef.current
+    const step = autoAdvance(current)
+    const engine = engineRef.current
+    if (step === 'replay') {
+      engine?.seek(0)
+      setCurrentTime(0)
+      void engine?.resume().catch(() => setNeedsTap(true))
+      return
+    }
+    if (step === 'stop') {
+      setStatus('paused')
+      statusRef.current = 'paused'
+      engine?.prime(null)
+      return
+    }
+    const nextId = current.ids[step.index]
+    if (engine?.takePrimed(nextId)) {
+      loadedId.current = nextId
+      failStreak.current = 0
+      setNeedsTap(false)
+      setStatus('playing')
+      statusRef.current = 'playing'
+      commitQueue({ ...current, index: step.index })
+      void primeFrom(current.ids, step.index)
+      return
+    }
+    commitQueue({ ...current, index: step.index })
+    void startAt(current.ids, step.index)
+  }
+
+  errorRef.current = () => {
+    failStreak.current += 1
+    flash('This phone could not play that file.')
+    if (failStreak.current > 3) {
+      setStatus('paused')
+      return
+    }
+    const current = queueRef.current
+    const index = skipNext({ ...current, repeat: current.repeat === 'one' ? 'all' : current.repeat })
+    if (index == null) {
+      setStatus('paused')
+      return
+    }
+    commitQueue({ ...current, index })
+    void startAt(current.ids, index)
+  }
+
+  timeRef.current = (current, length) => {
+    positionRef.current = current
+    setCurrentTime(current)
+    setDuration(length)
+    const now = performance.now()
+    if (now - lastPosPublish.current > 1000) {
+      lastPosPublish.current = now
+      publishPosition(current, length)
+      schedulePersist()
+    }
+  }
+
+  useEffect(() => {
+    const host = document.getElementById('audio-host')
+    if (!host) return
+    const engine = new PlaybackEngine(host, {
+      onEnded: () => endedRef.current(),
+      onTime: (current, length) => timeRef.current(current, length),
+      onPlaying: () => {
+        statusRef.current = 'playing'
+        setStatus('playing')
+      },
+      onPaused: () => {
+        if (statusRef.current === 'idle') return
+        statusRef.current = 'paused'
+        setStatus('paused')
+      },
+      onError: () => errorRef.current(),
+      onStall: () => setNeedsTap(true),
+    })
+    engine.setVolume(volumeRef.current)
+    engineRef.current = engine
+    return () => {
+      engine.dispose()
+      engineRef.current = null
+    }
+  }, [])
+
+  useEffect(() => bindSessionActions(() => actionsRef.current), [])
+
+  useEffect(() => {
+    let cancel = false
+    void (async () => {
+      await initDb()
+      const [trackList, playlistList, sunoList, saved] = await Promise.all([
+        listTracks(),
+        listPlaylists(),
+        listSuno(),
+        readPlayer(),
+      ])
+      if (cancel) return
+      trackList.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+      setTracks(trackList)
+      tracksRef.current = trackList
+      setPlaylists(playlistList.sort((a, b) => a.name.localeCompare(b.name)))
+      setSuno([...sunoList].sort((a, b) => b.addedAt - a.addedAt))
+      const live = new Set(trackList.map((track) => track.id))
+      if (saved) {
+        const ids = saved.queueIds.filter((id) => live.has(id))
+        const index = ids.length === 0 ? 0 : Math.min(Math.max(0, saved.index), ids.length - 1)
+        const repeat: RepeatMode = saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off'
+        const model: QueueModel = {
+          ids,
+          index,
+          shuffle: Boolean(saved.shuffle),
+          repeat,
+        }
+        queueRef.current = model
+        setQueue(model)
+        snapshotRef.current = saved.shuffleSnapshot
+        const nextVolume = Number.isFinite(saved.volume) ? Math.min(1, Math.max(0, saved.volume)) : 1
+        volumeRef.current = nextVolume
+        setVolumeState(nextVolume)
+        engineRef.current?.setVolume(nextVolume)
+        if (ids[index] && saved.position > 1) {
+          resumeRef.current = { id: ids[index], position: saved.position }
+        }
+      }
+      const handleIds = trackList.filter((track) => track.storage === 'handle').map((track) => track.id)
+      if (handleIds.length) setNeedsGrant(await anyHandleNeedsGrant(handleIds))
+      try {
+        const estimate = await navigator.storage?.estimate?.()
+        if (!cancel && estimate?.usage != null) setStorageBytes(estimate.usage)
+        if (!cancel && navigator.storage?.persisted) setPersisted(await navigator.storage.persisted())
+      } catch {
+        // Storage estimates are optional.
+      }
+      if (!cancel) {
+        setMemoryOnly(isMemoryOnly())
+        setReady(true)
+      }
+    })()
+    return () => {
+      cancel = true
+    }
+  }, [])
+
+  const currentTrack = tracks.find((track) => track.id === queue.ids[queue.index]) ?? null
+
+  useEffect(() => {
+    if (!currentTrack || activeSunoId) {
+      if (!activeSunoId) publishSession(null, false)
+      document.title = 'Kitty Player'
+      return
+    }
+    document.title = `${currentTrack.title} — Kitty Player`
+    publishSession(
+      {
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album,
+        artworkUrl: cachedArtUrl(currentTrack.id),
+        artworkType: currentTrack.artMime,
+      },
+      status === 'playing',
+    )
+  }, [currentTrack, status, activeSunoId, artStamp])
+
+  const playIds = async (ids: string[], startId: string) => {
+    if (ids.length === 0) return
+    setActiveSunoId(null)
+    let index = Math.max(0, ids.indexOf(startId))
+    let nextIds = ids.slice()
+    let snapshot = snapshotRef.current
+    if (queueRef.current.shuffle) {
+      const shuffled = applyShuffle(nextIds, index, true, null)
+      nextIds = shuffled.ids
+      index = shuffled.index
+      snapshot = shuffled.snapshot
+    }
+    commitQueue(
+      { ids: nextIds, index, shuffle: queueRef.current.shuffle, repeat: queueRef.current.repeat },
+      snapshot,
+    )
+    await startAt(nextIds, index)
+  }
+
+  const toggle = async () => {
+    const engine = engineRef.current
+    const current = queueRef.current
+    if (!engine || current.ids.length === 0) return
+    if (statusRef.current === 'playing') {
+      engine.pause()
+      setStatus('paused')
+      statusRef.current = 'paused'
+      return
+    }
+    const id = current.ids[current.index]
+    if (loadedId.current !== id || engine.hasEnded()) {
+      await startAt(current.ids, current.index)
+      return
+    }
+    try {
+      await engine.resume()
+      setNeedsTap(false)
+      setStatus('playing')
+      statusRef.current = 'playing'
+    } catch {
+      setNeedsTap(true)
+    }
+  }
+
+  const next = () => {
+    const current = queueRef.current
+    const index = skipNext(current)
+    if (index == null) return
+    commitQueue({ ...current, index })
+    void startAt(current.ids, index)
+  }
+
+  const prev = () => {
+    const engine = engineRef.current
+    const current = queueRef.current
+    const step = skipPrev(current, engine?.currentTime() ?? 0)
+    if (step.restart) {
+      engine?.seek(0)
+      setCurrentTime(0)
+      positionRef.current = 0
+      if (statusRef.current !== 'playing') void toggle()
+      return
+    }
+    commitQueue({ ...current, index: step.index })
+    void startAt(current.ids, step.index)
+  }
+
+  actionsRef.current = {
+    play: () => {
+      void toggle()
+    },
+    pause: () => {
+      engineRef.current?.pause()
+      setStatus('paused')
+      statusRef.current = 'paused'
+    },
+    next,
+    prev,
+    seekBy: (delta) => {
+      const engine = engineRef.current
+      if (!engine) return
+      const target = Math.max(0, engine.currentTime() + delta)
+      engine.seek(target)
+      setCurrentTime(engine.currentTime())
+    },
+    seekTo: (time) => {
+      engineRef.current?.seek(time)
+      setCurrentTime(time)
+      positionRef.current = time
+    },
+  }
+
+  const addLocal = async (items: LocalIngestItem[]) => {
+    const audioItems = items.filter((item) => item.file.size > 0)
+    if (audioItems.length === 0) {
+      flash('No audio files in that pick.')
+      return
+    }
+    let added = 0
+    let skipped = 0
+    let failed = 0
+    const existing = new Set(tracksRef.current.map((track) => track.dedupeKey))
+    const created: Track[] = []
+    for (let i = 0; i < audioItems.length; i += 1) {
+      const item = audioItems[i]
+      setBusy(`Saving ${i + 1} of ${audioItems.length}`)
+      const key = `${item.file.name}::${item.file.size}`
+      if (existing.has(key)) {
+        skipped += 1
+        continue
+      }
+      try {
+        const tags = await readMetadataFile(item.file)
+        const named = titleFromFileName(item.file.name)
+        let art: Blob | null = null
+        let artMime: string | null = null
+        if (tags.art) {
+          const shrunk = await shrinkImage(tags.art.bytes, tags.art.mime)
+          art = shrunk.blob
+          artMime = shrunk.mime
+        }
+        const duration = tags.duration ?? (await probeDuration(item.file))
+        const track: Track = {
+          id: crypto.randomUUID(),
+          title: tags.title || named.title,
+          artist: tags.artist || '',
+          album: tags.album || '',
+          albumArtist: tags.albumArtist || '',
+          trackNo: tags.trackNo ?? named.trackNo,
+          year: tags.year || '',
+          duration,
+          fileName: item.file.name,
+          mime: item.file.type || 'audio/*',
+          size: item.file.size,
+          dedupeKey: key,
+          storage: item.handle ? 'handle' : 'copy',
+          hasArt: Boolean(art),
+          artMime,
+          addedAt: Date.now(),
+        }
+        await putTrackBundle(track, item.handle ? null : item.file, item.handle ?? null, art)
+        existing.add(key)
+        created.push(track)
+        added += 1
+      } catch (error) {
+        const name = error instanceof DOMException ? error.name : ''
+        if (name === 'QuotaExceededError') {
+          flash('This phone is out of room for more copies. Free some space, then try again.')
+          break
+        }
+        failed += 1
+      }
+    }
+    if (created.length) {
+      const nextTracks = [...tracksRef.current, ...created].sort((a, b) =>
+        a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
+      )
+      tracksRef.current = nextTracks
+      setTracks(nextTracks)
+    }
+    setBusy(null)
+    if (added && navigator.storage?.persist) {
+      try {
+        setPersisted(await navigator.storage.persist())
+      } catch {
+        // Persistence is a hint, not a requirement.
+      }
+    }
+    try {
+      const estimate = await navigator.storage?.estimate?.()
+      if (estimate?.usage != null) setStorageBytes(estimate.usage)
+    } catch {
+      // Ignore.
+    }
+    const parts = [`Added ${added}`]
+    if (skipped) parts.push(`${skipped} already saved`)
+    if (failed) parts.push(`${failed} could not be read`)
+    flash(parts.join(' · '))
+  }
+
+  const removeTrack = async (id: string) => {
+    await deleteTrackBundle(id)
+    const url = urls.current.get(id)
+    if (url) {
+      URL.revokeObjectURL(url)
+      urls.current.delete(id)
+    }
+    const nextTracks = tracksRef.current.filter((track) => track.id !== id)
+    tracksRef.current = nextTracks
+    setTracks(nextTracks)
+    const nextPlaylists = playlistsRef.current.map((playlist) =>
+      playlist.trackIds.includes(id)
+        ? { ...playlist, trackIds: playlist.trackIds.filter((trackId) => trackId !== id), updatedAt: Date.now() }
+        : playlist,
+    )
+    setPlaylists(nextPlaylists)
+    await Promise.all(
+      nextPlaylists
+        .filter((playlist, index) => playlist !== playlistsRef.current[index])
+        .map((playlist) => putPlaylist(playlist)),
+    )
+    const removed = removeIdEverywhere(queueRef.current.ids, queueRef.current.index, id)
+    const wasCurrent = removed.removedCurrent && loadedId.current === id
+    commitQueue({ ...queueRef.current, ids: removed.ids, index: removed.index })
+    if (removed.ids.length === 0) {
+      engineRef.current?.pause()
+      engineRef.current?.prime(null)
+      loadedId.current = null
+      setStatus('idle')
+      statusRef.current = 'idle'
+      return
+    }
+    if (wasCurrent && statusRef.current === 'playing') void startAt(removed.ids, removed.index)
+  }
+
+  const updateTrackDetails = async (id: string, patch: Pick<Track, 'title' | 'artist' | 'album'>) => {
+    const track = tracksRef.current.find((item) => item.id === id)
+    if (!track) return
+    const next = {
+      ...track,
+      title: patch.title.trim() || track.title,
+      artist: patch.artist.trim(),
+      album: patch.album.trim(),
+    }
+    await updateTrack(next)
+    const nextTracks = tracksRef.current.map((item) => (item.id === id ? next : item))
+    tracksRef.current = nextTracks
+    setTracks(nextTracks)
+  }
+
+  const value = useMemo<PlayerContextValue>(() => {
+    const active = tracks.find((track) => track.id === queue.ids[queue.index]) ?? null
+    return {
+      ready,
+      memoryOnly,
+      persisted,
+      storageBytes,
+      tracks,
+      playlists,
+      suno,
+      queue,
+      status,
+      currentTime,
+      duration,
+      volume,
+      needsTap,
+      needsGrant,
+      busy,
+      toast,
+      activeSunoId,
+      storageNote: storageSentence(tracks, memoryOnly),
+      currentTrack: active,
+      dismissToast: () => setToast(null),
+      addLocal,
+      removeTrack,
+      updateTrackDetails,
+      playTrack: async (id, queueIds) => {
+        const ids = queueIds && queueIds.length > 0 ? queueIds : [id]
+        await playIds(ids, id)
+      },
+      toggle,
+      next,
+      prev,
+      seek: (seconds) => {
+        engineRef.current?.seek(seconds)
+        positionRef.current = seconds
+        setCurrentTime(seconds)
+        publishPosition(seconds, engineRef.current?.duration() ?? duration)
+      },
+      setVolume: (level) => {
+        const next = Math.min(1, Math.max(0, level))
+        volumeRef.current = next
+        setVolumeState(next)
+        engineRef.current?.setVolume(next)
+        schedulePersist()
+      },
+      toggleShuffle: () => {
+        const current = queueRef.current
+        const on = !current.shuffle
+        const applied = applyShuffle(current.ids, current.index, on, snapshotRef.current)
+        commitQueue({ ...current, ids: applied.ids, index: applied.index, shuffle: on }, applied.snapshot)
+        if (statusRef.current === 'playing') void primeFrom(applied.ids, applied.index)
+      },
+      cycleRepeatMode: () => {
+        const current = queueRef.current
+        const repeat = cycleRepeat(current.repeat)
+        commitQueue({ ...current, repeat })
+        if (statusRef.current === 'playing') void primeFrom(current.ids, current.index)
+      },
+      moveQueue: (from, to) => {
+        const current = queueRef.current
+        const moved = moveQueueItem(current.ids, current.index, from, to)
+        commitQueue({ ...current, ids: moved.ids, index: moved.index })
+      },
+      removeFromQueue: (index) => {
+        const current = queueRef.current
+        const wasCurrent = index === current.index
+        const removed = removeQueueAt(current.ids, current.index, index)
+        commitQueue({ ...current, ids: removed.ids, index: removed.index })
+        if (removed.ids.length === 0) {
+          engineRef.current?.pause()
+          engineRef.current?.prime(null)
+          loadedId.current = null
+          setStatus('idle')
+          statusRef.current = 'idle'
+          return
+        }
+        if (wasCurrent && statusRef.current === 'playing') void startAt(removed.ids, removed.index)
+      },
+      clearQueue: () => {
+        engineRef.current?.pause()
+        engineRef.current?.prime(null)
+        loadedId.current = null
+        setStatus('idle')
+        statusRef.current = 'idle'
+        setCurrentTime(0)
+        commitQueue({ ...queueRef.current, ids: [], index: 0 })
+      },
+      enqueue: (id) => {
+        const current = queueRef.current
+        const ids = [...current.ids, id]
+        commitQueue({ ...current, ids })
+        if (statusRef.current === 'playing') void primeFrom(ids, current.index)
+      },
+      playNext: (id) => {
+        const current = queueRef.current
+        if (current.ids.length === 0) {
+          void playIds([id], id)
+          return
+        }
+        const ids = current.ids.slice()
+        ids.splice(current.index + 1, 0, id)
+        commitQueue({ ...current, ids })
+        if (statusRef.current === 'playing') void primeFrom(ids, current.index)
+      },
+      createPlaylist: async (name) => {
+        const trimmed = name.trim()
+        if (!trimmed) return null
+        const playlist: Playlist = {
+          id: crypto.randomUUID(),
+          name: trimmed.slice(0, 80),
+          trackIds: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        }
+        await putPlaylist(playlist)
+        setPlaylists((prev) => [...prev, playlist].sort((a, b) => a.name.localeCompare(b.name)))
+        return playlist.id
+      },
+      renamePlaylist: async (id, name) => {
+        const trimmed = name.trim()
+        if (!trimmed) return
+        const playlist = playlistsRef.current.find((item) => item.id === id)
+        if (!playlist) return
+        const next = { ...playlist, name: trimmed.slice(0, 80), updatedAt: Date.now() }
+        await putPlaylist(next)
+        setPlaylists((prev) => prev.map((item) => (item.id === id ? next : item)))
+      },
+      deletePlaylistById: async (id) => {
+        await deletePlaylist(id)
+        setPlaylists((prev) => prev.filter((item) => item.id !== id))
+      },
+      addToPlaylist: async (playlistId, trackIds) => {
+        const playlist = playlistsRef.current.find((item) => item.id === playlistId)
+        if (!playlist) return
+        const seen = new Set(playlist.trackIds)
+        const trackIdsNext = playlist.trackIds.slice()
+        for (const id of trackIds) {
+          if (!seen.has(id)) {
+            seen.add(id)
+            trackIdsNext.push(id)
+          }
+        }
+        const next = { ...playlist, trackIds: trackIdsNext, updatedAt: Date.now() }
+        await putPlaylist(next)
+        setPlaylists((prev) => prev.map((item) => (item.id === playlistId ? next : item)))
+      },
+      removeFromPlaylist: async (playlistId, index) => {
+        const playlist = playlistsRef.current.find((item) => item.id === playlistId)
+        if (!playlist) return
+        const next = {
+          ...playlist,
+          trackIds: playlist.trackIds.filter((_, itemIndex) => itemIndex !== index),
+          updatedAt: Date.now(),
+        }
+        await putPlaylist(next)
+        setPlaylists((prev) => prev.map((item) => (item.id === playlistId ? next : item)))
+      },
+      movePlaylistTrack: async (playlistId, from, to) => {
+        const playlist = playlistsRef.current.find((item) => item.id === playlistId)
+        if (!playlist) return
+        const next = { ...playlist, trackIds: moveItem(playlist.trackIds, from, to), updatedAt: Date.now() }
+        await putPlaylist(next)
+        setPlaylists((prev) => prev.map((item) => (item.id === playlistId ? next : item)))
+      },
+      addSunoLink: async (input) => {
+        const parsed = sunoSource.parseLink(input)
+        if (!parsed) return 'Paste a Suno song link, like https://suno.com/song/…'
+        const existing = sunoRef.current.find((song) => song.id === parsed.id)
+        if (existing) {
+          engineRef.current?.pause()
+          setStatus('paused')
+          setActiveSunoId(existing.id)
+          return null
+        }
+        const song: SunoSong = {
+          id: parsed.id,
+          canonicalUrl: parsed.canonicalUrl,
+          title: 'Suno song',
+          author: '',
+          artworkUrl: null,
+          titleIsFallback: true,
+          addedAt: Date.now(),
+        }
+        await putSuno(song)
+        setSuno((prev) => [song, ...prev])
+        const meta = await sunoSource.lookup(parsed.id)
+        if (meta) {
+          const named: SunoSong = {
+            ...song,
+            title: meta.title || song.title,
+            author: meta.author || '',
+            artworkUrl: meta.artworkUrl ?? null,
+            titleIsFallback: !meta.title,
+          }
+          await putSuno(named)
+          setSuno((prev) => prev.map((item) => (item.id === named.id ? named : item)))
+        }
+        return null
+      },
+      renameSuno: async (id, title) => {
+        const song = sunoRef.current.find((item) => item.id === id)
+        const trimmed = title.trim()
+        if (!song || !trimmed) return
+        const next = { ...song, title: trimmed.slice(0, 180), titleIsFallback: false }
+        await putSuno(next)
+        setSuno((prev) => prev.map((item) => (item.id === id ? next : item)))
+      },
+      removeSuno: async (id) => {
+        await deleteSuno(id)
+        setSuno((prev) => prev.filter((item) => item.id !== id))
+        setActiveSunoId((current) => (current === id ? null : current))
+      },
+      openSuno: (id) => {
+        engineRef.current?.pause()
+        setStatus('paused')
+        statusRef.current = 'paused'
+        setActiveSunoId(id)
+      },
+      closeSuno: () => setActiveSunoId(null),
+      regrant: async () => {
+        const ids = tracksRef.current.filter((track) => track.storage === 'handle').map((track) => track.id)
+        const ok = await regrantHandles(ids)
+        setNeedsGrant(!ok)
+        flash(ok ? 'Music access granted.' : 'Chrome still has not allowed every linked file.')
+      },
+      noteArtwork: (id) => {
+        if (notedArt.current.has(id)) return
+        notedArt.current.add(id)
+        if (queueRef.current.ids[queueRef.current.index] === id) setArtStamp((n) => n + 1)
+      },
+      artUrlFor: async (id) => {
+        const cached = cachedArtUrl(id)
+        if (cached) return cached
+        const blob = await getArtBlob(id)
+        if (!blob) return null
+        const url = URL.createObjectURL(blob)
+        rememberArtUrl(id, url)
+        return url
+      },
+    }
+    // The callbacks close over refs and setters. Recreating the object each render
+    // keeps the screen in step with state without a giant dependency list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    ready,
+    memoryOnly,
+    persisted,
+    storageBytes,
+    tracks,
+    playlists,
+    suno,
+    queue,
+    status,
+    currentTime,
+    duration,
+    volume,
+    needsTap,
+    needsGrant,
+    busy,
+    toast,
+    activeSunoId,
+  ])
+
+  return (
+    <PlayerContext.Provider value={value}>
+      <div id="audio-host" className="audio-host" />
+      {children}
+    </PlayerContext.Provider>
+  )
+}

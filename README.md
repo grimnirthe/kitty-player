@@ -1,0 +1,60 @@
+# Kitty Player
+
+A personal music player for a phone. Songs you add stay on the device. Suno links open in Suno’s player. There is no Kitty Player account.
+
+## Install on a Motorola Moto G
+
+Use Chrome. An in-app browser (from another app) will not install it or keep playing reliably.
+
+1. Open the Kitty Player link in Chrome.
+2. Tap the Chrome menu (three dots, top right).
+3. Tap **Install app**. If that row is missing, tap **Add to Home screen**, then add it.
+4. Open Kitty Player from the new home-screen icon, not from a Chrome tab.
+
+Chrome offers **Install app** once the page is loaded over HTTPS. If it never appears, update Chrome from the Play Store and reload once.
+
+### Keep music playing with the screen off
+
+Motorola’s battery features will pause Kitty Player if they treat it as idle.
+
+1. Play a song once so the app shows up in the system list.
+2. Open **Settings → Apps → See all apps → Kitty Player**.
+   - If it is not listed, it is still running inside Chrome. Use **Chrome** for the steps below, and prefer **Install app** so Kitty Player is its own app.
+3. Tap **App battery usage** (some Moto G models call this **Battery**) and choose **Unrestricted**.
+   - On older Android builds the same control is **Settings → Battery → Battery optimization → Kitty Player → Don’t optimize**.
+4. Turn off **Pause app activity if unused**.
+5. Open **Settings → Battery** and leave **Battery saver** and **Extreme power saver** off while you listen. Extreme power saver on a Moto G freezes almost every app.
+6. In the recent-apps view, lock Kitty Player so a swipe does not close it.
+7. Do not Force stop it. Force stop kills the audio until you open the app again.
+
+Lock-screen and Bluetooth buttons (play, pause, next, previous) talk to Kitty Player through the phone’s media controls. Local songs are loaded before the current one ends, so the queue should keep going. A very short gap can still happen. A long stall means the battery setting above is still restricting the app, or the song was opened from a browser tab instead of the home-screen icon.
+
+### Your music
+
+Tap **Add songs** or **Add folder**.
+
+- On a Moto G, Chrome usually cannot keep a live bookmark to the files you pick. Kitty Player saves a copy on the phone and says so on screen. That copy is what plays offline and with the screen locked. It uses phone storage.
+- If a browser can link the original file instead, Kitty Player stores that permission. After a restart it may ask you to allow access again. Tap **Allow music access**. Nothing is uploaded.
+
+Playlists, the queue, shuffle, and repeat are saved on the phone. You can reorder a playlist with Up and Down.
+
+### Suno
+
+Paste a `https://suno.com/song/…` link. Kitty Player does not download that audio. It opens Suno’s embed player (`https://suno.com/embed/…`) and, when Suno allows it, reads the public title and artwork. If Suno doesn’t share a title, rename the song yourself.
+
+Suno songs live on the Suno tab. They do not enter the gapless queue, and a local song will not roll into a Suno embed.
+
+### Privacy
+
+The catalog stays in this browser. Sign-in, if you see one, is only Cursor’s gate on the private link.
+
+## Develop
+
+```bash
+npm install
+npm test
+npm run dev
+npm run build
+```
+
+Playback goes through a small source adapter in `src/sources`. Local files and Suno are the two adapters. AethrMusik is not connected. Add it later as another adapter once its owner says yes.

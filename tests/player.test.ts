@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest'
+import { titleFromFileName } from '../src/lib/audioKind'
+import { groupAlbums } from '../src/lib/group'
+import { parseMetadata } from '../src/lib/metadata'
+import {
+  applyShuffle,
+  autoAdvance,
+  moveQueueItem,
+  skipNext,
+  skipPrev,
+} from '../src/player/queue'
+import { parseSunoLink, readOEmbedPayload, sunoEmbedUrl } from '../src/sources/suno'
+import type { Track } from '../src/types'
+
+function textFrame(id: string, text: string): Buffer {
+  const body = Buffer.concat([Buffer.from([3]), Buffer.from(text, 'utf8')])
+  const header = Buffer.alloc(10)
+  header.write(id, 0, 'ascii')
+  header.writeUInt32BE(body.length, 4)
+  return Buffer.concat([header, body])
+}
+
+function id3(frames: Buffer): Buffer {
+  const header = Buffer.alloc(10)
+  header.write('ID3', 0, 'ascii')
+  header[3] = 3
+  const size = frames.length
+  header[6] = (size >> 21) & 0x7f
+  header[7] = (size >> 14) & 0x7f
+  header[8] = (size >> 7) & 0x7f
+  header[9] = size & 0x7f
+  return Buffer.concat([header, frames])
+}
+
+function atom(type: Buffer, payload: Buffer): Buffer {
+  const header = Buffer.alloc(8)
+  header.writeUInt32BE(8 + payload.length, 0)
+  type.copy(header, 4)
+  return Buffer.concat([header, payload])
+}
+
+describe('suno links', () => {
+  it('accepts song and embed urls and ignores extra query text', () => {
+    const parsed = parseSunoLink('https://www.suno.com/song/abcde12?utm=1')
+    expect(parsed).toEqual({
+      id: 'abcde12',
+      canonicalUrl: 'https://suno.com/song/abcde12',
+    })
+    expect(parseSunoLink('https://suno.com/embed/abcde12')?.id).toBe('abcde12')
+    expect(sunoEmbedUrl('abcde12')).toBe('https://suno.com/embed/abcde12')
+  })
+
+  it('rejects other hosts, schemes, and path tricks', () => {
+    expect(parseSunoLink('https://suno.com.evil/song/abcde12')).toBeNull()
+    expect(parseSunoLink('https://evil.example/song/abcde12')).toBeNull()
+    expect(parseSunoLink('javascript:alert(1)')).toBeNull()
+    expect(parseSunoLink('https://suno.com/song/../admin')).toBeNull()
+    expect(parseSunoLink('https://user:pass@suno.com/song/abcde12')).toBeNull()
+    expect(sunoEmbedUrl('../etc')).toBeNull()
+  })
+
+  it('reads title and art from oEmbed and ignores html', () => {
+    const meta = readOEmbedPayload({
+      title: 'Night Bus',
+      author_name: 'Chaos',
+      thumbnail_url: 'https://cdn.suno.ai/art.jpg',
+      html: '<iframe src="https://evil.example"></iframe>',
+    })
+    expect(meta).toEqual({
+      title: 'Night Bus',
+      author: 'Chaos',
+      artworkUrl: 'https://cdn.suno.ai/art.jpg',
+    })
+    expect(readOEmbedPayload({ thumbnail_url: 'javascript:alert(1)' })).toBeNull()
+  })
+})
+
+describe('queue', () => {
+  const base = { ids: ['a', 'b', 'c'], index: 1, shuffle: false, repeat: 'off' as const }
+
+  it('advances, wraps, and replays', () => {
+    expect(autoAdvance(base)).toEqual({ index: 2 })
+    expect(autoAdvance({ ...base, index: 2 })).toBe('stop')
+    expect(autoAdvance({ ...base, index: 2, repeat: 'all' })).toEqual({ index: 0 })
+    expect(autoAdvance({ ...base, repeat: 'one' })).toBe('replay')
+    expect(skipNext({ ...base, index: 2, repeat: 'one' })).toBe(0)
+    expect(skipPrev(base, 10)).toEqual({ index: 1, restart: true })
+    expect(skipPrev({ ...base, index: 0 }, 1)).toEqual({ index: 0, restart: true })
+    expect(skipPrev({ ...base, index: 0, repeat: 'all' }, 1)).toEqual({ index: 2, restart: false })
+  })
+
+  it('keeps the current song in place while shuffling the rest', () => {
+    let n = 0
+    const random = () => {
+      n += 1
+      return (n % 3) / 3
+    }
+    const shuffled = applyShuffle(['a', 'b', 'c', 'd'], 1, true, null, random)
+    expect(shuffled.ids[1]).toBe('b')
+    expect(shuffled.ids.slice(0, 2)).toEqual(['a', 'b'])
+    expect(new Set(shuffled.ids)).toEqual(new Set(['a', 'b', 'c', 'd']))
+    const restored = applyShuffle(shuffled.ids, shuffled.index, false, shuffled.snapshot, random)
+    expect(restored.ids).toEqual(['a', 'b', 'c', 'd'])
+    expect(restored.index).toBe(1)
+  })
+
+  it('moves the playhead with the current song', () => {
+    expect(moveQueueItem(['a', 'b', 'c'], 0, 0, 2)).toEqual({ ids: ['b', 'c', 'a'], index: 2 })
+  })
+})
+
+describe('metadata', () => {
+  it('reads an ID3v2.3 title, artist, and track number', () => {
+    const bytes = id3(
+      Buffer.concat([
+        textFrame('TIT2', 'Night Bus'),
+        textFrame('TPE1', 'Chaos Kitty'),
+        textFrame('TRCK', '3/10'),
+        textFrame('TYER', '2024'),
+      ]),
+    )
+    const tags = parseMetadata(new Uint8Array(bytes), new Uint8Array(bytes))
+    expect(tags.title).toBe('Night Bus')
+    expect(tags.artist).toBe('Chaos Kitty')
+    expect(tags.trackNo).toBe(3)
+    expect(tags.year).toBe('2024')
+  })
+
+  it('reads an MP4 name atom', () => {
+    const data = Buffer.concat([
+      Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]),
+      Buffer.from('Night Bus', 'utf8'),
+    ])
+    const nam = atom(Buffer.from([0xa9, 0x6e, 0x61, 0x6d]), atom(Buffer.from('data'), data))
+    const ilst = atom(Buffer.from('ilst'), nam)
+    const meta = atom(Buffer.from('meta'), Buffer.concat([Buffer.alloc(4), ilst]))
+    const moov = atom(Buffer.from('moov'), atom(Buffer.from('udta'), meta))
+    const tags = parseMetadata(new Uint8Array(moov), new Uint8Array(moov))
+    expect(tags.title).toBe('Night Bus')
+  })
+
+  it('reads a FLAC vorbis comment', () => {
+    const vendor = Buffer.from('x')
+    const comment = Buffer.from('TITLE=Alley')
+    const body = Buffer.concat([
+      Buffer.from([1, 0, 0, 0]),
+      vendor,
+      Buffer.from([1, 0, 0, 0]),
+      Buffer.from([comment.length, 0, 0, 0]),
+      comment,
+    ])
+    const header = Buffer.from([0x84, (body.length >> 16) & 0xff, (body.length >> 8) & 0xff, body.length & 0xff])
+    const bytes = Buffer.concat([Buffer.from('fLaC'), header, body])
+    expect(parseMetadata(new Uint8Array(bytes), new Uint8Array(bytes)).title).toBe('Alley')
+  })
+
+  it('falls back to a cleaned file name', () => {
+    expect(titleFromFileName('04 - Alley Light.mp3')).toEqual({ title: 'Alley Light', trackNo: 4 })
+  })
+})
+
+describe('albums', () => {
+  it('groups by album and orders by track number', () => {
+    const track = (partial: Partial<Track> & Pick<Track, 'id' | 'title'>): Track => ({
+      artist: 'Kat',
+      album: 'Bus',
+      albumArtist: '',
+      trackNo: null,
+      year: '',
+      duration: null,
+      fileName: partial.title,
+      mime: 'audio/mpeg',
+      size: 1,
+      dedupeKey: partial.id,
+      storage: 'copy',
+      hasArt: false,
+      artMime: null,
+      addedAt: 1,
+      ...partial,
+    })
+    const albums = groupAlbums([
+      track({ id: '2', title: 'Second', trackNo: 2 }),
+      track({ id: '1', title: 'First', trackNo: 1 }),
+    ])
+    expect(albums).toHaveLength(1)
+    expect(albums[0].trackIds).toEqual(['1', '2'])
+  })
+})
