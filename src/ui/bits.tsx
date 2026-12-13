@@ -3,15 +3,7 @@ import { usePlayer } from '../player/PlayerContext'
 import type { Track } from '../types'
 
 export function CatMark({ className = '' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 64 64" aria-hidden="true">
-      <path d="M10 28 18 8l12 14L42 8l8 20" fill="#9b5cff" />
-      <circle cx="32" cy="38" r="18" fill="#c9a6ff" />
-      <circle cx="25" cy="36" r="2.4" fill="#1a1028" />
-      <circle cx="39" cy="36" r="2.4" fill="#1a1028" />
-      <path d="M29 42c1.4 1.6 4.6 1.6 6 0" fill="none" stroke="#1a1028" strokeWidth="2" strokeLinecap="round" />
-    </svg>
-  )
+  return <img className={`mark ${className}`} src="/kitty-face.png" alt="" />
 }
 
 export function PawIcon() {
