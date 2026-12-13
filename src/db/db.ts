@@ -125,6 +125,17 @@ export async function getAudioBlob(id: string): Promise<Blob | undefined> {
   return database.get('audio', id)
 }
 
+export async function copyTrackArt(fromId: string, toId: string): Promise<boolean> {
+  const blob = await getArtBlob(fromId)
+  if (!blob) return false
+  if (!database) {
+    memory.art.set(toId, blob)
+    return true
+  }
+  await database.put('art', blob, toId)
+  return true
+}
+
 export async function getArtBlob(id: string): Promise<Blob | undefined> {
   if (!database) return memory.art.get(id)
   return database.get('art', id)

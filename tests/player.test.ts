@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { titleFromFileName } from '../src/lib/audioKind'
+import { applyBorrow, baseTitle, planBorrow } from '../src/lib/borrow'
 import { matchLinkedTrack } from '../src/lib/relink'
 import { groupAlbums } from '../src/lib/group'
 import { parseMetadata } from '../src/lib/metadata'
@@ -185,6 +186,57 @@ describe('albums', () => {
     ])
     expect(albums).toHaveLength(1)
     expect(albums[0].trackIds).toEqual(['1', '2'])
+  })
+})
+
+describe('borrowed tags', () => {
+  const track = (partial: Partial<Track> & Pick<Track, 'id' | 'title'>): Track => ({
+    artist: '',
+    album: '',
+    albumArtist: '',
+    trackNo: null,
+    year: '',
+    duration: null,
+    fileName: `${partial.title}.wav`,
+    mime: 'audio/wav',
+    size: 1,
+    dedupeKey: partial.id,
+    storage: 'copy',
+    hasArt: false,
+    artMime: null,
+    addedAt: 1,
+    ...partial,
+  })
+
+  it('strips mastered copies and extensions', () => {
+    expect(baseTitle('^.$ (mastered)')).toBe(baseTitle('^.$'))
+    expect(baseTitle('^.$ (mastered) (1)')).toBe('^.$')
+    expect(baseTitle('0 0 (mastered)')).toBe('0 0')
+    expect(baseTitle('404 (mastered) (1)')).toBe('404')
+    expect(baseTitle('404 (MASTERED).wav')).toBe('404')
+    expect(baseTitle('  Hello   World  ')).toBe('hello world')
+  })
+
+  it('copies artist, album, and art from the tagged match', () => {
+    const wav = track({ id: 'wav', title: '^.$ (mastered) (1)' })
+    const plain = track({ id: 'plain', title: '^.$', artist: 'grimnirthe' })
+    const tagged = track({
+      id: 'mp3',
+      title: '^.$',
+      artist: 'grimnirthe',
+      album: 'Night',
+      hasArt: true,
+      artMime: 'image/jpeg',
+    })
+    const orphan = track({ id: 'solo', title: 'Only Me (mastered)' })
+    const plans = planBorrow([wav, plain, tagged, orphan])
+    expect(plans).toEqual([{ id: 'wav', donorId: 'mp3' }])
+    expect(applyBorrow(wav, tagged)).toMatchObject({
+      title: '^.$ (mastered) (1)',
+      artist: 'grimnirthe',
+      album: 'Night',
+      hasArt: true,
+    })
   })
 })
 

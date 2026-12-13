@@ -9,6 +9,7 @@ import {
 } from 'react'
 import {
   cachedArtUrl,
+  copyTrackArt,
   deletePlaylist,
   deleteSuno,
   deleteTrackBundle,
@@ -30,6 +31,7 @@ import {
   type SavedPlayer,
 } from '../db/db'
 import { isAudioFileName, titleFromFileName } from '../lib/audioKind'
+import { applyBorrow, planBorrow } from '../lib/borrow'
 import { readMetadataFile } from '../lib/metadata'
 import { prefersAppCopies } from '../lib/pickers'
 import { matchLinkedTrack } from '../lib/relink'
@@ -133,6 +135,23 @@ function storageSentence(tracks: Track[], memoryOnly: boolean): string {
   if (links) return 'These songs are still linked to files. Re-import them into app storage.'
   if (copies) return 'Copies are saved in app storage.'
   return 'Nothing saved yet.'
+}
+
+async function fillBorrowedTags(list: Track[]): Promise<Track[]> {
+  const plans = planBorrow(list)
+  if (plans.length === 0) return list
+  const byId = new Map(list.map((track) => [track.id, track]))
+  const next = new Map(byId)
+  for (const plan of plans) {
+    const track = byId.get(plan.id)
+    const donor = byId.get(plan.donorId)
+    if (!track || !donor) continue
+    const filled = applyBorrow(track, donor)
+    await updateTrack(filled)
+    if (donor.hasArt) await copyTrackArt(donor.id, track.id)
+    next.set(track.id, filled)
+  }
+  return list.map((track) => next.get(track.id) ?? track)
 }
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -387,9 +406,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         readPlayer(),
       ])
       if (cancel) return
-      trackList.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
-      setTracks(trackList)
-      tracksRef.current = trackList
+      const filled = await fillBorrowedTags(trackList)
+      if (cancel) return
+      filled.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+      setTracks(filled)
+      tracksRef.current = filled
       setPlaylists(playlistList.sort((a, b) => a.name.localeCompare(b.name)))
       setSuno([...sunoList].sort((a, b) => b.addedAt - a.addedAt))
       const live = new Set(trackList.map((track) => track.id))
@@ -612,9 +633,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     }
     if (created.length) {
-      const nextTracks = [...tracksRef.current, ...created].sort((a, b) =>
-        a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
-      )
+      const merged = await fillBorrowedTags([...tracksRef.current, ...created])
+      const nextTracks = merged.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
       tracksRef.current = nextTracks
       setTracks(nextTracks)
     }
