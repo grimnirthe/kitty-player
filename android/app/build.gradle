@@ -21,17 +21,17 @@ android {
         jvmTarget = '21'
     }
     def keystorePath = System.getenv("KEYSTORE_PATH") ?: ""
-    def keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-    def keyAliasEnv = System.getenv("KEY_ALIAS") ?: ""
-    def keyPassword = System.getenv("KEY_PASSWORD") ?: ""
-    def hasReleaseKey = keystorePath && keystorePassword && keyAliasEnv && keyPassword && file(keystorePath).isFile()
+    def storePass = System.getenv("KEYSTORE_PASSWORD") ?: ""
+    def aliasName = System.getenv("KEY_ALIAS") ?: ""
+    def keyPass = System.getenv("KEY_PASSWORD") ?: ""
+    def hasReleaseKey = keystorePath && storePass && aliasName && keyPass && file(keystorePath).isFile()
     signingConfigs {
         if (hasReleaseKey) {
             release {
                 storeFile file(keystorePath)
-                storePassword keystorePassword
-                keyAlias keyAliasEnv
-                keyPassword keyPassword
+                storePassword storePass
+                keyAlias aliasName
+                keyPassword keyPass
                 storeType "PKCS12"
             }
         }
