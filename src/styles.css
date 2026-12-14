@@ -98,6 +98,13 @@ h1 { font-size: 1.45rem; }
 .notice { margin: 0; }
 .banner p, .hint, .setup p, .setup li { color: var(--muted); }
 .hint { margin: 0; font-size: 0.92rem; }
+.setup pre.hint {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 0.75rem;
+}
 .hint.error { color: var(--danger); }
 
 .add-row, .segment, .transport, .nudge { display: flex; gap: 8px; align-items: center; }

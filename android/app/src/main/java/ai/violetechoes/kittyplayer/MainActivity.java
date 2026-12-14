@@ -8,5 +8,18 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(KittyPlaybackPlugin.class);
         super.onCreate(savedInstanceState);
+        DebugLog.INSTANCE.log(this, "activity onCreate");
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        DebugLog.INSTANCE.log(this, "activity onResume");
+    }
+
+    @Override
+    public void onDestroy() {
+        DebugLog.INSTANCE.log(this, "activity onDestroy");
+        super.onDestroy();
     }
 }

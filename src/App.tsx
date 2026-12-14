@@ -6,6 +6,7 @@ import { listenForAppUpdate } from './pwa'
 import { CatMark } from './ui/bits'
 import { LibraryView } from './ui/LibraryView'
 import { NowPlaying } from './ui/NowPlaying'
+import { isKittyNative, nativePlayback } from './native/playback'
 import { LaunchSplash, shouldShowSplash } from './ui/Splash'
 import { PlaylistsView } from './ui/PlaylistsView'
 import { QueueView } from './ui/QueueView'
@@ -35,16 +36,48 @@ function Shell() {
   const player = usePlayer()
   const [tab, setTab] = useState<Tab>('library')
   const [now, setNow] = useState(false)
-  const [splash, setSplash] = useState(shouldShowSplash)
+  const [splash, setSplash] = useState(false)
   const nowRef = useRef(false)
   nowRef.current = now
   const [setup, setSetup] = useState(false)
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null)
   const [hideInstall, setHideInstall] = useState(() => localStorage.getItem('kitty-install-dismissed') === '1')
   const [update, setUpdate] = useState<(() => void) | null>(null)
+  const [crashNote, setCrashNote] = useState('')
+  const [crashLog, setCrashLog] = useState('')
   const reimportRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => listenForAppUpdate((apply) => setUpdate(() => apply)), [])
+
+  useEffect(() => {
+    let cancel = false
+    const decide = async () => {
+      if (!shouldShowSplash()) return
+      if (isKittyNative()) {
+        try {
+          if (await nativePlayback.playerAlive()) return
+        } catch {
+          // Show the intro when the player check cannot run.
+        }
+      }
+      if (!cancel) setSplash(true)
+    }
+    void decide()
+    return () => {
+      cancel = true
+    }
+  }, [])
+
+  const copyCrashLog = async () => {
+    const text = (await nativePlayback.copyDebugLog()).trim() || 'No crash log yet.'
+    setCrashLog(text)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCrashNote('Copied. Paste it into a message.')
+    } catch {
+      setCrashNote('Select the log below and copy it.')
+    }
+  }
 
   useEffect(() => {
     const onHide = () => document.documentElement.classList.toggle('is-hidden', document.hidden)
@@ -269,7 +302,9 @@ function Shell() {
           ))}
         </nav>
         <p className="dock-meta">
-          {formatBytes(player.libraryBytes)} in app storage
+          {isKittyNative()
+            ? `${player.tracks.length} ${player.tracks.length === 1 ? 'song' : 'songs'}`
+            : `${formatBytes(player.libraryBytes)} in app storage`}
         </p>
       </footer>
 
@@ -300,6 +335,15 @@ function Shell() {
               Cover visualizer: {player.visualizer ? 'On' : 'Off'}
             </button>
             <p>Off by default. Turning it on routes sound through the browser’s audio graph, which can stop playback when the screen is off. Turn it off to use the normal player again.</p>
+            {isKittyNative() && (
+              <>
+                <button type="button" data-testid="copy-crash-log" onClick={() => void copyCrashLog()}>
+                  Copy crash log
+                </button>
+                {crashNote && <p>{crashNote}</p>}
+                {crashLog && <pre className="hint">{crashLog}</pre>}
+              </>
+            )}
           </div>
         </Sheet>
       )}
