@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { displayAlbum, displayArtist, groupAlbums, groupArtists } from '../lib/group'
 import { formatBytes, formatTime } from '../lib/format'
 import { canPickDirectory, canPickFiles, filesFromInput, pickAudioDirectory, pickAudioFiles } from '../lib/pickers'
+import { isKittyNative } from '../native/playback'
 import { usePlayer } from '../player/PlayerContext'
 import type { Track } from '../types'
 import { Cover, Sheet } from './bits'
@@ -120,6 +121,10 @@ export function LibraryView() {
   }
 
   const pickSongs = () => {
+    if (isKittyNative()) {
+      void player.importDeviceFolder()
+      return
+    }
     if (!canPickFiles()) {
       fileRef.current?.click()
       return
@@ -131,6 +136,10 @@ export function LibraryView() {
   }
 
   const pickFolder = () => {
+    if (isKittyNative()) {
+      void player.importDeviceFolder()
+      return
+    }
     if (!canPickDirectory()) {
       dirRef.current?.click()
       return

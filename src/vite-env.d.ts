@@ -1,6 +1,10 @@
 /// <reference types="vite/client" />
 /// <reference types="vite-plugin-pwa/client" />
 
+interface ImportMetaEnv {
+  readonly VITE_KITTY_NATIVE?: string
+}
+
 interface FilePickerAcceptType {
   description?: string
   accept: Record<string, string[]>

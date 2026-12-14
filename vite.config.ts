@@ -1,14 +1,23 @@
+import path from 'node:path'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const rawBase = process.env.KITTY_BASE?.trim() || '/'
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
+const nativeShell = process.env.KITTY_NATIVE === '1'
 
 export default defineConfig({
   base,
+  define: nativeShell ? { 'import.meta.env.VITE_KITTY_NATIVE': '"1"' } : {},
+  resolve: nativeShell
+    ? { alias: { 'virtual:pwa-register': path.resolve('src/pwa-stub.ts') } }
+    : {},
   plugins: [
     react(),
+    ...(nativeShell
+      ? []
+      : [
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['favicon.png', 'apple-touch-icon.png', 'icon-face-192.png', 'icon-face-512.png', 'splash/aurora.webp', 'splash/aurora.mp4'],
@@ -44,6 +53,7 @@ export default defineConfig({
       },
       devOptions: { enabled: false },
     }),
+      ]),
   ],
   test: {
     environment: 'node',
