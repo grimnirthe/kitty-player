@@ -271,6 +271,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const announce = (id: string, playing: boolean) => {
+    if (isKittyNative()) return
     const track = tracksRef.current.find((item) => item.id === id)
     if (!track) {
       publishSession(null, playing)
@@ -508,6 +509,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
+    if (isKittyNative()) return
     const host = document.getElementById('audio-host')
     if (!host) return
     const engine = new PlaybackEngine(host, {
@@ -555,7 +557,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  useEffect(() => bindSessionActions(() => actionsRef.current), [])
+  useEffect(() => {
+    if (isKittyNative()) return
+    return bindSessionActions(() => actionsRef.current)
+  }, [])
 
   useEffect(() => {
     if (!isKittyNative()) return
@@ -651,6 +656,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const currentTrack = tracks.find((track) => track.id === queue.ids[queue.index]) ?? null
 
   useEffect(() => {
+    if (isKittyNative()) return
     if (!currentTrack || activeSunoId) {
       if (!activeSunoId) publishSession(null, false)
       document.title = 'Kitty Player'
