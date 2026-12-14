@@ -9,12 +9,12 @@ function PointyEars() {
   return (
     <div className="ears" aria-hidden="true">
       <svg className="ear" viewBox="0 0 170 130">
-        <path d="M8 130 L62 4 Q70 -4 80 6 L164 130 Z" fill="#9b5cff" />
-        <path d="M44 130 L70 44 L128 130 Z" fill="#c9a6ff" />
+        <path className="ear-outer" d="M8 130 L62 4 Q70 -4 80 6 L164 130 Z" />
+        <path className="ear-inner" d="M44 130 L70 44 L128 130 Z" />
       </svg>
       <svg className="ear right" viewBox="0 0 170 130">
-        <path d="M162 130 L108 4 Q100 -4 90 6 L6 130 Z" fill="#9b5cff" />
-        <path d="M126 130 L100 44 L42 130 Z" fill="#c9a6ff" />
+        <path className="ear-outer" d="M162 130 L108 4 Q100 -4 90 6 L6 130 Z" />
+        <path className="ear-inner" d="M126 130 L100 44 L42 130 Z" />
       </svg>
     </div>
   )

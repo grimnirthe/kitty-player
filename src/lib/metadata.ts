@@ -10,6 +10,7 @@ export interface ParsedTags {
   albumArtist?: string
   trackNo?: number
   year?: string
+  genre?: string
   duration?: number
   art?: ParsedArt
 }
@@ -152,8 +153,8 @@ function parseId3(bytes: Uint8Array, into: ParsedTags): void {
     }
     const textIds =
       version === 2
-        ? { title: 'TT2', artist: 'TP1', album: 'TAL', albumArtist: 'TP2', track: 'TRK', year: 'TYE' }
-        : { title: 'TIT2', artist: 'TPE1', album: 'TALB', albumArtist: 'TPE2', track: 'TRCK', year: 'TDRC' }
+        ? { title: 'TT2', artist: 'TP1', album: 'TAL', albumArtist: 'TP2', track: 'TRK', year: 'TYE', genre: 'TCO' }
+        : { title: 'TIT2', artist: 'TPE1', album: 'TALB', albumArtist: 'TPE2', track: 'TRCK', year: 'TDRC', genre: 'TCON' }
     if (
       id === textIds.title ||
       id === textIds.artist ||
@@ -161,7 +162,8 @@ function parseId3(bytes: Uint8Array, into: ParsedTags): void {
       id === textIds.albumArtist ||
       id === textIds.track ||
       id === 'TYER' ||
-      id === textIds.year
+      id === textIds.year ||
+      id === textIds.genre
     ) {
       if (data.length < 2) continue
       const value = firstString(data[0], data.subarray(1))
@@ -172,6 +174,7 @@ function parseId3(bytes: Uint8Array, into: ParsedTags): void {
       else if (id === textIds.albumArtist && !into.albumArtist) into.albumArtist = value
       else if (id === textIds.track && into.trackNo == null) into.trackNo = trackNumber(value)
       else if ((id === textIds.year || id === 'TYER') && !into.year) into.year = yearOf(value)
+      else if (id === textIds.genre && !into.genre) into.genre = value
       continue
     }
     if (id === 'APIC' || id === 'PIC') {
@@ -337,6 +340,7 @@ function readIlstItem(bytes: Uint8Array, atom: Atom, into: ParsedTags): void {
     else if (atom.type === 'aART' && !into.albumArtist) into.albumArtist = text
     else if (atom.type === '\u00a9alb' && !into.album) into.album = text
     else if (atom.type === '\u00a9day' && !into.year) into.year = yearOf(text)
+    else if (atom.type === '\u00a9gen' && !into.genre) into.genre = text
   }
 }
 
@@ -365,6 +369,7 @@ function parseVorbisComments(packet: Uint8Array, into: ParsedTags, offset = 0): 
     else if ((key === 'tracknumber' || key === 'track') && into.trackNo == null) {
       into.trackNo = trackNumber(value)
     } else if ((key === 'date' || key === 'year') && !into.year) into.year = yearOf(value)
+    else if (key === 'genre' && !into.genre) into.genre = value
     else if (key === 'metadata_block_picture' && !into.art) {
       const art = pictureFromBase64(value)
       if (art) into.art = art

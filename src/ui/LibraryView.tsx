@@ -6,6 +6,7 @@ import { isKittyNative, nativePlayback } from '../native/playback'
 import { usePlayer } from '../player/PlayerContext'
 import type { Track } from '../types'
 import { Cover, Sheet } from './bits'
+import { SkinPicker } from './SkinPicker'
 
 type LibraryViewMode = 'list' | 'grid' | 'artist' | 'album'
 type LibrarySort = 'title' | 'artist' | 'added'
@@ -487,6 +488,7 @@ export function LibraryView() {
         </div>
       )}
 
+      <SkinPicker />
       {isKittyNative() && <CrashLogLink />}
 
       {menu && (
