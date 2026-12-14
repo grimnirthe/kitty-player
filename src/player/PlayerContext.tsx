@@ -47,6 +47,7 @@ import {
   moveQueueItem,
   peekAutoNext,
   removeIdEverywhere,
+  trackStuckAtEnd,
   removeQueueAt,
   skipNext,
   skipPrev,
@@ -194,7 +195,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const lastPosPublish = useRef(0)
   const endedRef = useRef<() => void>(() => {})
   const errorRef = useRef<() => void>(() => {})
+  const stallRef = useRef<() => void>(() => {})
   const timeRef = useRef<(current: number, length: number) => void>(() => {})
+  const primeGen = useRef(0)
+  const handoffTimer = useRef(0)
+  const handedFrom = useRef<string | null>(null)
+  const nearEndAt = useRef(0)
+  const startGen = useRef(0)
   const actionsRef = useRef({
     play: () => {},
     pause: () => {},
@@ -241,29 +248,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     schedulePersist()
   }
 
-  const remember = (id: string, blob: Blob) => {
+  const remember = (id: string, blob: Blob, replace = false) => {
     const existing = urls.current.get(id)
-    if (existing) return existing
+    if (existing && !replace) return existing
+    if (existing) URL.revokeObjectURL(existing)
     const url = URL.createObjectURL(blob)
     urls.current.set(id, url)
     return url
   }
 
+  const markPlaying = (id: string) => {
+    loadedId.current = id
+    failStreak.current = 0
+    setNeedsTap(false)
+    setStatus('playing')
+    statusRef.current = 'playing'
+  }
+
   const primeFrom = async (ids: string[], index: number) => {
+    const token = ++primeGen.current
     const engine = engineRef.current
     if (!engine) return
     const nextIndex = peekAutoNext({ ...queueRef.current, ids, index })
     if (nextIndex == null) {
-      engine.prime(null)
+      if (token === primeGen.current) engine.prime(null)
       return
     }
     const nextId = ids[nextIndex]
     const track = tracksRef.current.find((item) => item.id === nextId)
     if (!track) {
-      engine.prime(null)
+      if (token === primeGen.current) engine.prime(null)
       return
     }
     const blob = await loadPlayable(track)
+    if (token !== primeGen.current) return
     if (!blob) {
       engine.prime(null)
       return
@@ -271,12 +289,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     engine.prime(nextId, remember(nextId, blob))
   }
 
-  const startAt = async (ids: string[], index: number) => {
+  const armHandoff = (ids: string[], index: number) => {
+    window.clearTimeout(handoffTimer.current)
+    const id = ids[index]
+    const poke = () => {
+      handoffTimer.current = window.setTimeout(() => {
+        const engine = engineRef.current
+        if (!engine) return
+        if (engine.isPlaying() && loadedId.current === id) return
+        if (engine.isStarting()) {
+          poke()
+          return
+        }
+        void startAt(ids, index, true)
+      }, 3000)
+    }
+    poke()
+  }
+
+  const startAt = async (ids: string[], index: number, replaceUrl = false) => {
     const id = ids[index]
     const track = tracksRef.current.find((item) => item.id === id)
     const engine = engineRef.current
     if (!track || !engine) return
+    if (!replaceUrl && loadedId.current === id && engine.isPlaying()) {
+      void primeFrom(ids, index)
+      return
+    }
+    const generation = ++startGen.current
     const blob = await loadPlayable(track)
+    if (generation !== startGen.current) return
     if (!blob) {
       if (track.storage === 'handle') setNeedsGrant(true)
       flash(
@@ -287,12 +329,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return
     }
     try {
-      await engine.playUrl(remember(id, blob))
-      loadedId.current = id
-      failStreak.current = 0
-      setNeedsTap(false)
-      setStatus('playing')
-      statusRef.current = 'playing'
+      await engine.playUrl(remember(id, blob, replaceUrl))
+      if (generation !== startGen.current) return
+      markPlaying(id)
       const resume = resumeRef.current
       if (resume && resume.id === id && resume.position > 1) {
         engine.seek(resume.position)
@@ -301,41 +340,68 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
       await primeFrom(ids, index)
     } catch {
+      if (generation !== startGen.current) return
       setNeedsTap(true)
       setStatus('paused')
       statusRef.current = 'paused'
     }
   }
 
+  const beginTrack = (ids: string[], index: number) => {
+    const id = ids[index]
+    const engine = engineRef.current
+    const cached = urls.current.get(id)
+    const generation = ++startGen.current
+    if (engine && cached) {
+      loadedId.current = id
+      armHandoff(ids, index)
+      void engine.playUrl(cached).then(() => {
+        if (generation !== startGen.current) return
+        markPlaying(id)
+        void primeFrom(ids, index)
+      }).catch(() => {
+        // The timer reads the file again and starts it. Don't drop the
+        // lock-screen session before that retry.
+      })
+      return
+    }
+    armHandoff(ids, index)
+    void startAt(ids, index)
+  }
+
   endedRef.current = () => {
     const current = queueRef.current
+    const fromId = current.ids[current.index] ?? null
+    if (fromId && handedFrom.current === fromId) return
     const step = autoAdvance(current)
     const engine = engineRef.current
     if (step === 'replay') {
+      handedFrom.current = null
       engine?.seek(0)
       setCurrentTime(0)
       void engine?.resume().catch(() => setNeedsTap(true))
       return
     }
     if (step === 'stop') {
+      handedFrom.current = null
       setStatus('paused')
       statusRef.current = 'paused'
       engine?.prime(null)
       return
     }
-    const nextId = current.ids[step.index]
-    if (engine?.takePrimed(nextId)) {
-      loadedId.current = nextId
-      failStreak.current = 0
-      setNeedsTap(false)
-      setStatus('playing')
-      statusRef.current = 'playing'
-      commitQueue({ ...current, index: step.index })
-      void primeFrom(current.ids, step.index)
+    handedFrom.current = fromId
+    nearEndAt.current = 0
+    commitQueue({ ...current, index: step.index })
+    beginTrack(current.ids, step.index)
+  }
+
+  stallRef.current = () => {
+    const current = queueRef.current
+    if (current.ids.length === 0) {
+      setNeedsTap(true)
       return
     }
-    commitQueue({ ...current, index: step.index })
-    void startAt(current.ids, step.index)
+    armHandoff(current.ids, current.index)
   }
 
   errorRef.current = () => {
@@ -383,11 +449,40 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setStatus('paused')
       },
       onError: () => errorRef.current(),
-      onStall: () => setNeedsTap(true),
+      onStall: () => stallRef.current(),
     })
     engine.setVolume(volumeRef.current)
     engineRef.current = engine
+    const watch = window.setInterval(() => {
+      const live = engineRef.current
+      if (!live || statusRef.current !== 'playing') {
+        nearEndAt.current = 0
+        return
+      }
+      const playingId = queueRef.current.ids[queueRef.current.index]
+      if (
+        handedFrom.current &&
+        handedFrom.current !== playingId &&
+        live.currentTime() > 0.5 &&
+        !trackStuckAtEnd(live.currentTime(), live.duration(), live.hasEnded())
+      ) {
+        handedFrom.current = null
+      }
+      if (!trackStuckAtEnd(live.currentTime(), live.duration(), live.hasEnded())) {
+        nearEndAt.current = 0
+        return
+      }
+      if (!nearEndAt.current) {
+        nearEndAt.current = performance.now()
+        return
+      }
+      if (performance.now() - nearEndAt.current < 3000) return
+      nearEndAt.current = 0
+      endedRef.current()
+    }, 500)
     return () => {
+      window.clearInterval(watch)
+      window.clearTimeout(handoffTimer.current)
       engine.dispose()
       engineRef.current = null
     }
@@ -522,8 +617,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const current = queueRef.current
     const index = skipNext(current)
     if (index == null) return
+    handedFrom.current = null
     commitQueue({ ...current, index })
-    void startAt(current.ids, index)
+    beginTrack(current.ids, index)
   }
 
   const prev = () => {
@@ -537,8 +633,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (statusRef.current !== 'playing') void toggle()
       return
     }
+    handedFrom.current = null
     commitQueue({ ...current, index: step.index })
-    void startAt(current.ids, step.index)
+    beginTrack(current.ids, step.index)
   }
 
   actionsRef.current = {

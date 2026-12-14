@@ -8,6 +8,7 @@ import {
   applyShuffle,
   autoAdvance,
   moveQueueItem,
+  trackStuckAtEnd,
   skipNext,
   skipPrev,
 } from '../src/player/queue'
@@ -108,6 +109,13 @@ describe('queue', () => {
 
   it('moves the playhead with the current song', () => {
     expect(moveQueueItem(['a', 'b', 'c'], 0, 0, 2)).toEqual({ ids: ['b', 'c', 'a'], index: 2 })
+  })
+
+  it('notices a song that reached the end without an ended event', () => {
+    expect(trackStuckAtEnd(10, 0, true)).toBe(true)
+    expect(trackStuckAtEnd(179.7, 180, false)).toBe(true)
+    expect(trackStuckAtEnd(20, 180, false)).toBe(false)
+    expect(trackStuckAtEnd(0, 0, false)).toBe(false)
   })
 })
 

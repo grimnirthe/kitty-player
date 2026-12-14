@@ -29,6 +29,16 @@ export function peekAutoNext(queue: QueueModel): number | null {
   return step.index
 }
 
+/**
+ * The element is finished, or sitting on the last fraction of a second.
+ * Some phones never fire `ended` for a blob URL, so the queue has to notice.
+ */
+export function trackStuckAtEnd(current: number, duration: number, ended: boolean): boolean {
+  if (ended) return true
+  if (!(duration > 1) || !Number.isFinite(current)) return false
+  return current >= duration - 0.4
+}
+
 export function skipNext(queue: QueueModel): number | null {
   if (queue.ids.length === 0) return null
   if (queue.index < queue.ids.length - 1) return queue.index + 1
