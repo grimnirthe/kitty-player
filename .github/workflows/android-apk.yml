@@ -37,15 +37,34 @@ jobs:
           out="$GITHUB_WORKSPACE/android/app/build/outputs/apk"
           mkdir -p "$out"
           if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASSWORD}" ]; then
-            export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+            export KEYSTORE_PATH="$RUNNER_TEMP/release.p12"
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            echo "Release signing: PKCS12 keystore"
             ./gradlew assembleRelease --no-daemon
             cp app/build/outputs/apk/release/app-release.apk "$out/kitty-player.apk"
           else
-            echo "::warning::Release signing secrets are missing. Set KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD. This debug APK uses a one-off local key and will not install over a release-signed build."
-            ./gradlew assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk "$out/kitty-player.apk"
+            echo "::error::Release signing secrets are missing. Set KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD."
+            exit 1
           fi
+      - name: Print the signing certificate fingerprint
+        run: |
+          set -euo pipefail
+          apk="$GITHUB_WORKSPACE/android/app/build/outputs/apk/kitty-player.apk"
+          roots=()
+          for root in "${ANDROID_SDK_ROOT:-}" "${ANDROID_HOME:-}" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+            if [ -n "$root" ] && [ -d "$root" ]; then
+              roots+=("$root")
+            fi
+          done
+          signer=""
+          if [ "${#roots[@]}" -gt 0 ]; then
+            signer="$(find "${roots[@]}" -type f -name apksigner | sort | tail -1 || true)"
+          fi
+          if [ -z "$signer" ]; then
+            echo "apksigner was not found, so the certificate fingerprint was not printed."
+            exit 0
+          fi
+          "$signer" verify --print-certs "$apk" | awk '/SHA-256 digest:/ { print }'
       - name: Upload the APK on this run
         uses: actions/upload-artifact@v4
         with:
