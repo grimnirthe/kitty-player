@@ -20,7 +20,7 @@ The sideload APK uses this same screen and a native player, so the queue keeps g
 
 In Android settings, set Kitty Player’s battery use to Unrestricted. If the home-screen icon is still the browser, set that browser instead.
 
-If the app closes on its own, open Phone setup and tap Copy crash log, then paste that text into a message.
+If the app closes on its own, scroll to the bottom of the library and tap Copy crash log, then paste that text into a message.
 
 ### Keep music playing with the screen off
 

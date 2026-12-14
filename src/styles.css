@@ -106,6 +106,20 @@ h1 { font-size: 1.45rem; }
   font-size: 0.75rem;
 }
 .hint.error { color: var(--danger); }
+.crash-log-line {
+  margin: 28px 0 4px;
+  text-align: center;
+}
+.crash-log-line button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.crash-log-line .hint { display: block; margin-top: 4px; }
 
 .add-row, .segment, .transport, .nudge { display: flex; gap: 8px; align-items: center; }
 .add-row > * { flex: 1; }
