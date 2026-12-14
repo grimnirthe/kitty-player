@@ -20,20 +20,26 @@ android {
     kotlinOptions {
         jvmTarget = '21'
     }
+    def keystorePath = System.getenv("KEYSTORE_PATH") ?: ""
+    def keystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+    def keyAliasEnv = System.getenv("KEY_ALIAS") ?: ""
+    def keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+    def hasReleaseKey = keystorePath && keystorePassword && keyAliasEnv && keyPassword && file(keystorePath).isFile()
     signingConfigs {
-        debug {
-            storeFile file("../debug.keystore")
-            storePassword "android"
-            keyAlias "androiddebugkey"
-            keyPassword "android"
+        if (hasReleaseKey) {
+            release {
+                storeFile file(keystorePath)
+                storePassword keystorePassword
+                keyAlias keyAliasEnv
+                keyPassword keyPassword
+            }
         }
     }
     buildTypes {
-        debug {
-            signingConfig signingConfigs.debug
-        }
         release {
-            signingConfig signingConfigs.debug
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
