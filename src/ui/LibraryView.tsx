@@ -237,8 +237,9 @@ export function LibraryView() {
             </button>
           )}
           <p className="hint" data-testid="storage-note">
-            {player.storageNote} {formatBytes(player.libraryBytes)} in app storage.
-            {player.persisted === false ? ' This browser may clear it if storage gets tight.' : ''}
+            {isKittyNative()
+              ? `${player.tracks.length} ${player.tracks.length === 1 ? 'song' : 'songs'} in the folder you picked. The files are not changed.`
+              : `${player.storageNote} ${formatBytes(player.libraryBytes)} in app storage.${player.persisted === false ? ' This browser may clear it if storage gets tight.' : ''}`}
           </p>
         </>
       )}

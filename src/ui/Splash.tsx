@@ -3,9 +3,16 @@ import { assetUrl } from '../lib/assetUrl'
 import { isKittyNative } from '../native/playback'
 
 let splashConsumed = false
+const SPLASH_KEY = 'kitty-splash-shown'
 
 export function shouldShowSplash(): boolean {
-  return !splashConsumed
+  if (splashConsumed) return false
+  try {
+    if (sessionStorage.getItem(SPLASH_KEY) === '1') return false
+  } catch {
+    // Private mode can block session storage. The in-memory flag still applies.
+  }
+  return true
 }
 
 export function LaunchSplash({ onDone }: { onDone: () => void }) {
@@ -17,6 +24,11 @@ export function LaunchSplash({ onDone }: { onDone: () => void }) {
     if (finished.current) return
     finished.current = true
     splashConsumed = true
+    try {
+      sessionStorage.setItem(SPLASH_KEY, '1')
+    } catch {
+      // The in-memory flag still hides the intro until the page is really reloaded.
+    }
     const video = videoRef.current
     if (video) {
       video.pause()

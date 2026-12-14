@@ -71,13 +71,25 @@ class KittyPlaybackPlugin : Plugin() {
         }
         try {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
+            context.getSharedPreferences("kitty-player", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("folderUri", uri.toString())
+                .apply()
+            DebugLog.log(context, "folder permission saved")
+        } catch (error: SecurityException) {
+            DebugLog.log(context, "folder permission FAILED ${error.message}")
             call.reject("Could not keep permission for that folder")
             return
         }
         val appContext = context
         thread {
-            val tracks = scanTree(appContext, uri)
+            val tracks = try {
+                scanTree(appContext, uri)
+            } catch (error: Exception) {
+                DebugLog.crash(appContext, Thread.currentThread(), error)
+                call.reject("Could not read that folder")
+                return@thread
+            }
             val list = JSArray()
             for (track in tracks) list.put(track)
             val payload = JSObject()
@@ -138,22 +150,46 @@ class KittyPlaybackPlugin : Plugin() {
         val index = call.data.optInt("index", 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
         val position = call.data.optLong("positionMs", 0L)
         val play = call.data.optBoolean("play", true)
+        val userSeek = call.data.optBoolean("userSeek", false)
+        val reason = call.getString("reason") ?: "setQueue"
+        DebugLog.log(context, "setQueue reason=$reason index=$index position=$position play=$play count=${items.size}")
         KittyPlayer.whenReady(context) {
             val player = KittyPlayer.player
             if (player == null) {
+                DebugLog.log(context, "setQueue aborted: player missing")
                 call.reject("Player did not start")
                 return@whenReady
             }
             if (items.isEmpty()) {
+                DebugLog.log(context, "setQueue pause+clear because the list was empty ($reason)")
                 player.pause()
                 player.clearMediaItems()
                 call.resolve()
                 return@whenReady
             }
-            player.setMediaItems(items, index, position.coerceAtLeast(0))
-            player.prepare()
+            val same = player.mediaItemCount == items.size && items.indices.all { i ->
+                player.getMediaItemAt(i).mediaId == items[i].mediaId
+            }
+            val replace = QueueCommands.shouldReplaceMediaItems(
+                same,
+                index,
+                player.currentMediaItemIndex,
+                position,
+                player.currentPosition,
+                userSeek,
+            )
+            if (replace) {
+                DebugLog.log(context, "setQueue replace items ($reason)")
+                player.setMediaItems(items, index, position.coerceAtLeast(0))
+                player.prepare()
+            } else {
+                DebugLog.log(context, "setQueue kept the current song at ${player.currentPosition}ms ($reason)")
+            }
             player.playWhenReady = play
-            if (play) player.play() else player.pause()
+            if (play) player.play() else {
+                DebugLog.log(context, "setQueue pause ($reason)")
+                player.pause()
+            }
             KittyPlayer.emit()
             call.resolve()
         }
@@ -170,6 +206,8 @@ class KittyPlaybackPlugin : Plugin() {
 
     @PluginMethod
     fun pause(call: PluginCall) {
+        val reason = call.getString("reason") ?: "pause"
+        DebugLog.log(context, "pause ($reason)")
         KittyPlayer.main.post {
             KittyPlayer.player?.pause()
             KittyPlayer.emit()
@@ -233,6 +271,8 @@ class KittyPlaybackPlugin : Plugin() {
 
     @PluginMethod
     fun stop(call: PluginCall) {
+        val reason = call.getString("reason") ?: "stop"
+        DebugLog.log(context, "stop ($reason)")
         KittyPlayer.main.post {
             val player = KittyPlayer.player
             player?.pause()
@@ -240,6 +280,23 @@ class KittyPlaybackPlugin : Plugin() {
             KittyPlayer.emit()
             call.resolve()
         }
+    }
+
+    @PluginMethod
+    fun playerAlive(call: PluginCall) {
+        call.resolve(JSObject().put("alive", KittyPlayer.player != null))
+    }
+
+    @PluginMethod
+    fun debugLog(call: PluginCall) {
+        val line = call.getString("line")
+        if (!line.isNullOrBlank()) DebugLog.log(context, line)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun copyDebugLog(call: PluginCall) {
+        call.resolve(JSObject().put("text", DebugLog.text(context)))
     }
 
     private fun scanTree(appContext: android.content.Context, tree: Uri): List<JSObject> {
@@ -272,8 +329,8 @@ class KittyPlaybackPlugin : Plugin() {
                     val path = writeArtwork(appContext, uri.toString(), picture)
                     if (path != null) row.put("artworkPath", path)
                 }
-            } catch (_: RuntimeException) {
-                // A file the phone cannot read is skipped by the player later.
+            } catch (error: Exception) {
+                DebugLog.log(appContext, "skipped ${name}: ${error.javaClass.simpleName}")
             } finally {
                 try {
                     retriever.release()
