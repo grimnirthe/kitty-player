@@ -1,6 +1,6 @@
 # Kitty Player
 
-A personal music player for a phone. Songs you add stay on the device. Suno links open in Suno’s player. There is no Kitty Player account.
+A personal music player for a phone. Songs you add stay on the device. There is no Kitty Player account.
 
 ## Android app
 
@@ -46,13 +46,7 @@ Tap **Add songs** or **Add folder**.
 - On a phone, Add songs and Add folder copy the music into Kitty Player. Playback does not ask Chrome for file permission. The dock shows how much those copies use.
 - Songs added earlier as links still make Chrome ask once per track. Tap **Re-import into app storage**, choose the folder they came from, and Kitty Player copies them. Playlists stay. Nothing is uploaded.
 
-Playlists, the queue, shuffle, and repeat are saved on the phone. You can reorder a playlist with Up and Down.
-
-### Suno
-
-Paste a `https://suno.com/song/…` link. Kitty Player does not download that audio. It opens Suno’s embed player (`https://suno.com/embed/…`) and, when Suno allows it, reads the public title and artwork. If Suno doesn’t share a title, rename the song yourself.
-
-Suno songs live on the Suno tab. They do not enter the gapless queue, and a local song will not roll into a Suno embed.
+Playlists, the queue, shuffle, and repeat are saved on the phone. Drag a song’s handle to reorder a playlist.
 
 ### Privacy
 
@@ -67,4 +61,4 @@ npm run dev
 npm run build
 ```
 
-Playback goes through a small source adapter in `src/sources`. Local files and Suno are the two adapters. AethrMusik is not connected. Add it later as another adapter once its owner says yes.
+Playback goes through a small source adapter in `src/sources`. Local files are the adapter in use. AethrMusik is not connected. Add it later as another adapter once its owner says yes.

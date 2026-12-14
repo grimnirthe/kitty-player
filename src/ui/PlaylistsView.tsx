@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { displayArtist } from '../lib/group'
 import { usePlayer } from '../player/PlayerContext'
 import { Cover } from './bits'
+import { reorderRows, RowControls, useReorderDrag } from './rowControls'
 
 function screenFromHistory(): { id: string | null; adding: boolean } {
   const state = history.state as { kittyPlaylist?: unknown; kittyPicker?: unknown } | null
@@ -20,6 +21,9 @@ export function PlaylistsView() {
   const [adding, setAdding] = useState(initial.adding)
   const playlist = player.playlists.find((item) => item.id === openId) ?? null
   const byId = new Map(player.tracks.map((track) => [track.id, track]))
+  const { listRef, drag, gripProps } = useReorderDrag()
+  const playlistEntries = playlist ? playlist.trackIds.map((id, origin) => ({ id, origin })) : []
+  const shownEntries = drag ? reorderRows(playlistEntries, drag.from, drag.over) : playlistEntries
 
   useEffect(() => {
     const onPop = () => {
@@ -128,40 +132,33 @@ export function PlaylistsView() {
           </button>
         </div>
       </div>
-      <ul className="list">
-        {playlist.trackIds.map((id, index) => {
-          const track = byId.get(id)
+      <ul className="list" ref={listRef}>
+        {shownEntries.map((entry, position) => {
+          const track = byId.get(entry.id)
           if (!track) return null
+          const dragging = drag?.from === entry.origin
           return (
-            <li key={`${id}-${index}`} className="row" data-testid={`plist-${index}`}>
-              <button type="button" className="row-main" onClick={() => void player.playTrack(id, playlist.trackIds)}>
+            <li
+              key={`${entry.id}-${entry.origin}`}
+              className={dragging ? 'row dragging' : 'row'}
+              data-testid={`plist-${position}`}
+              data-reorder-pos={position}
+            >
+              <button type="button" className="row-main" onClick={() => void player.playTrack(entry.id, playlist.trackIds)}>
                 <Cover track={track} />
                 <span>
                   <span className="row-title">{track.title}</span>
                   <span className="row-sub">{displayArtist(track)}</span>
                 </span>
               </button>
-              <div className="nudge">
-                <button
-                  type="button"
-                  aria-label="Move up"
-                  disabled={index === 0}
-                  onClick={() => void player.movePlaylistTrack(playlist.id, index, index - 1)}
-                >
-                  Up
-                </button>
-                <button
-                  type="button"
-                  aria-label="Move down"
-                  disabled={index === playlist.trackIds.length - 1}
-                  onClick={() => void player.movePlaylistTrack(playlist.id, index, index + 1)}
-                >
-                  Down
-                </button>
-                <button type="button" aria-label="Remove from playlist" onClick={() => void player.removeFromPlaylist(playlist.id, index)}>
-                  Remove
-                </button>
-              </div>
+              <RowControls
+                removeLabel="Remove from playlist"
+                onRemove={() => void player.removeFromPlaylist(playlist.id, entry.origin)}
+                gripTestId={`plist-grip-${entry.origin}`}
+                gripProps={gripProps(entry.origin, position, (from, to) => {
+                  void player.movePlaylistTrack(playlist.id, from, to)
+                })}
+              />
             </li>
           )
         })}

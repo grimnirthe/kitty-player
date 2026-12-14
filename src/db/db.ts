@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { RepeatMode } from '../player/queue'
-import type { Playlist, SunoSong, Track } from '../types'
+import type { Playlist, Track } from '../types'
 
 interface KittyDB extends DBSchema {
   tracks: { key: string; value: Track }
@@ -8,7 +8,6 @@ interface KittyDB extends DBSchema {
   handles: { key: string; value: FileSystemFileHandle }
   art: { key: string; value: Blob }
   playlists: { key: string; value: Playlist }
-  suno: { key: string; value: SunoSong }
   kv: { key: string; value: unknown }
 }
 
@@ -29,7 +28,6 @@ const memory = {
   handles: new Map<string, FileSystemFileHandle>(),
   art: new Map<string, Blob>(),
   playlists: new Map<string, Playlist>(),
-  suno: new Map<string, SunoSong>(),
   kv: new Map<string, unknown>(),
 }
 
@@ -42,15 +40,18 @@ export function isMemoryOnly(): boolean {
 
 export async function initDb(): Promise<void> {
   try {
-    database = await openDB<KittyDB>('kitty-player', 1, {
-      upgrade(db) {
-        db.createObjectStore('tracks', { keyPath: 'id' })
-        db.createObjectStore('audio')
-        db.createObjectStore('handles')
-        db.createObjectStore('art')
-        db.createObjectStore('playlists', { keyPath: 'id' })
-        db.createObjectStore('suno', { keyPath: 'id' })
-        db.createObjectStore('kv')
+    database = await openDB<KittyDB>('kitty-player', 2, {
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          db.createObjectStore('tracks', { keyPath: 'id' })
+          db.createObjectStore('audio')
+          db.createObjectStore('handles')
+          db.createObjectStore('art')
+          db.createObjectStore('playlists', { keyPath: 'id' })
+          db.createObjectStore('kv')
+        }
+        const legacy = db as unknown as { objectStoreNames: DOMStringList; deleteObjectStore: (name: string) => void }
+        if (legacy.objectStoreNames.contains('suno')) legacy.deleteObjectStore('suno')
       },
     })
     memoryOnly = false
@@ -199,27 +200,6 @@ export async function deletePlaylist(id: string): Promise<void> {
     return
   }
   await database.delete('playlists', id)
-}
-
-export async function listSuno(): Promise<SunoSong[]> {
-  if (!database) return [...memory.suno.values()]
-  return database.getAll('suno')
-}
-
-export async function putSuno(song: SunoSong): Promise<void> {
-  if (!database) {
-    memory.suno.set(song.id, song)
-    return
-  }
-  await database.put('suno', song)
-}
-
-export async function deleteSuno(id: string): Promise<void> {
-  if (!database) {
-    memory.suno.delete(id)
-    return
-  }
-  await database.delete('suno', id)
 }
 
 export async function readPlayer(): Promise<SavedPlayer | null> {

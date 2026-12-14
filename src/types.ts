@@ -28,14 +28,3 @@ export interface Playlist {
   createdAt: number
   updatedAt: number
 }
-
-export interface SunoSong {
-  id: string
-  canonicalUrl: string
-  title: string
-  author: string
-  artworkUrl: string | null
-  /** True when Suno didn't return a title and the name is a placeholder. */
-  titleIsFallback: boolean
-  addedAt: number
-}
