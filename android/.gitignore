@@ -56,6 +56,9 @@ captures/
 *.jks
 *.keystore
 
+# Official Gradle wrapper jar. CI downloads it and checks the checksum.
+gradle/wrapper/gradle-wrapper.jar
+
 # External native build folder generated in Android Studio 2.2 and later
 .externalNativeBuild
 .cxx/

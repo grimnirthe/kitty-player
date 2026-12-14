@@ -59,4 +59,6 @@ npm run dev
 npm run build
 ```
 
+The Gradle wrapper jar is not stored in the repo. The Android release workflow downloads the official Gradle 8.11.1 wrapper and checks its checksum before it builds.
+
 Playback goes through a small source adapter in `src/sources`. Local files are the adapter in use. AethrMusik is not connected. Add it later as another adapter once its owner says yes.
