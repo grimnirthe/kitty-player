@@ -1223,20 +1223,44 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             trackIdsNext.push(id)
           }
         }
+        if (trackIdsNext.length === playlist.trackIds.length) {
+          flash(`Already in ${playlist.name}`)
+          return
+        }
         const next = { ...playlist, trackIds: trackIdsNext, updatedAt: Date.now() }
-        await putPlaylist(next)
-        setPlaylists((prev) => prev.map((item) => (item.id === playlistId ? next : item)))
+        const previous = playlistsRef.current
+        const updated = previous.map((item) => (item.id === playlistId ? next : item))
+        playlistsRef.current = updated
+        setPlaylists(updated)
+        flash(`Added to ${playlist.name}`)
+        try {
+          await putPlaylist(next)
+        } catch {
+          playlistsRef.current = previous
+          setPlaylists(previous)
+          flash('Could not save that playlist.')
+        }
       },
       removeFromPlaylist: async (playlistId, index) => {
         const playlist = playlistsRef.current.find((item) => item.id === playlistId)
-        if (!playlist) return
+        if (!playlist || index < 0 || index >= playlist.trackIds.length) return
         const next = {
           ...playlist,
           trackIds: playlist.trackIds.filter((_, itemIndex) => itemIndex !== index),
           updatedAt: Date.now(),
         }
-        await putPlaylist(next)
-        setPlaylists((prev) => prev.map((item) => (item.id === playlistId ? next : item)))
+        const previous = playlistsRef.current
+        const updated = previous.map((item) => (item.id === playlistId ? next : item))
+        playlistsRef.current = updated
+        setPlaylists(updated)
+        flash(`Removed from ${playlist.name}`)
+        try {
+          await putPlaylist(next)
+        } catch {
+          playlistsRef.current = previous
+          setPlaylists(previous)
+          flash('Could not save that playlist.')
+        }
       },
       movePlaylistTrack: async (playlistId, from, to) => {
         const playlist = playlistsRef.current.find((item) => item.id === playlistId)
