@@ -31,6 +31,7 @@ import {
   type SavedPlayer,
 } from '../db/db'
 import { isAudioFileName, titleFromFileName } from '../lib/audioKind'
+import { isKittyNative, nativeArtworkUrl, nativePlayback, type NativeQueueTrack } from '../native/playback'
 import { applyBorrow, planBorrow } from '../lib/borrow'
 import { readMetadataFile } from '../lib/metadata'
 import { prefersAppCopies } from '../lib/pickers'
@@ -87,6 +88,7 @@ interface PlayerContextValue {
   currentTrack: Track | null
   dismissToast: () => void
   addLocal: (items: LocalIngestItem[]) => Promise<void>
+  importDeviceFolder: () => Promise<void>
   removeTrack: (id: string) => Promise<void>
   updateTrackDetails: (id: string, patch: Pick<Track, 'title' | 'artist' | 'album'>) => Promise<void>
   playTrack: (id: string, queueIds?: string[]) => Promise<void>
@@ -129,6 +131,9 @@ export function usePlayer(): PlayerContextValue {
 }
 
 function storageSentence(tracks: Track[], memoryOnly: boolean): string {
+  if (tracks.some((track) => track.storage === 'native')) {
+    return 'Songs stay in the folder you picked. The files are not changed.'
+  }
   if (memoryOnly) return 'This browser blocked saved storage. Songs last until you close the tab.'
   const copies = tracks.some((track) => track.storage === 'copy')
   const links = tracks.some((track) => track.storage === 'handle')
@@ -314,9 +319,53 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const nativeQueue = (ids: string[]): NativeQueueTrack[] => {
+    const items: NativeQueueTrack[] = []
+    for (const id of ids) {
+      const track = tracksRef.current.find((item) => item.id === id)
+      if (!track?.nativeUri) continue
+      items.push({
+        id: track.id,
+        uri: track.nativeUri,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        artworkPath: track.artworkPath,
+      })
+    }
+    return items
+  }
+
+  const pushNative = (ids: string[], index: number, play: boolean, positionMs = 0) => {
+    const tracks = nativeQueue(ids)
+    if (tracks.length === 0) return
+    const safeIndex = Math.min(Math.max(0, index), tracks.length - 1)
+    void nativePlayback.setQueue({ tracks, index: safeIndex, positionMs, play }).catch(() => {
+      setNeedsTap(true)
+    })
+    const id = tracks[safeIndex]?.id
+    if (id) {
+      loadedId.current = id
+      if (play) markPlaying(id)
+    }
+  }
+
   const startAt = async (ids: string[], index: number, replaceUrl = false) => {
     const id = ids[index]
     const track = tracksRef.current.find((item) => item.id === id)
+    if (isKittyNative()) {
+      if (!track?.nativeUri) {
+        flash('That song is not in the folder you picked.')
+        return
+      }
+      const resume = resumeRef.current
+      const positionMs = resume && resume.id === id && resume.position > 1 ? Math.round(resume.position * 1000) : 0
+      resumeRef.current = null
+      holdRef.current = false
+      pushNative(ids, index, true, positionMs)
+      void nativePlayback.setRepeat(queueRef.current.repeat)
+      return
+    }
     const engine = engineRef.current
     if (!track || !engine) return
     if (!replaceUrl && loadedId.current === id && engine.isPlaying()) {
@@ -509,6 +558,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => bindSessionActions(() => actionsRef.current), [])
 
   useEffect(() => {
+    if (!isKittyNative()) return
+    let gone = false
+    const pending = nativePlayback.onState((event) => {
+      if (gone) return
+      const current = queueRef.current
+      let index = event.index
+      if (event.mediaId) {
+        const found = current.ids.indexOf(event.mediaId)
+        if (found >= 0) index = found
+      }
+      if (event.playing) holdRef.current = false
+      const playing = event.playing && !event.ended
+      statusRef.current = playing ? 'playing' : 'paused'
+      setStatus(playing ? 'playing' : 'paused')
+      if (event.positionMs >= 0) {
+        const seconds = event.positionMs / 1000
+        positionRef.current = seconds
+        setCurrentTime(seconds)
+      }
+      if (event.durationMs > 0) setDuration(event.durationMs / 1000)
+      if (index !== current.index && index >= 0 && index < current.ids.length) {
+        commitQueue({ ...current, index })
+      }
+      const id = current.ids[index] ?? event.mediaId
+      if (id) loadedId.current = id
+    })
+    return () => {
+      gone = true
+      void pending.then((handle) => handle.remove())
+    }
+  }, [])
+
+  useEffect(() => {
     let cancel = false
     void (async () => {
       await initDb()
@@ -607,8 +689,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const toggle = async () => {
-    const engine = engineRef.current
     const current = queueRef.current
+    if (isKittyNative()) {
+      if (current.ids.length === 0) return
+      if (statusRef.current === 'playing') {
+        holdRef.current = true
+        setStatus('paused')
+        statusRef.current = 'paused'
+        await nativePlayback.pause()
+        return
+      }
+      holdRef.current = false
+      if (!loadedId.current) {
+        await startAt(current.ids, current.index)
+        return
+      }
+      setStatus('playing')
+      statusRef.current = 'playing'
+      await nativePlayback.play()
+      return
+    }
+    const engine = engineRef.current
     if (!engine || current.ids.length === 0) return
     if (statusRef.current === 'playing') {
       holdRef.current = true
@@ -634,6 +735,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const next = () => {
+    if (isKittyNative()) {
+      holdRef.current = false
+      void nativePlayback.next()
+      return
+    }
     const current = queueRef.current
     const index = skipNext(current)
     if (index == null) return
@@ -644,6 +750,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const prev = () => {
+    if (isKittyNative()) {
+      holdRef.current = false
+      void nativePlayback.previous()
+      return
+    }
     const engine = engineRef.current
     const current = queueRef.current
     const step = skipPrev(current, engine?.currentTime() ?? 0)
@@ -825,6 +936,68 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     else flash(`Copied ${copied} songs into app storage. ${left} are still linked.`)
   }
 
+  const importDeviceFolder = async () => {
+    if (!isKittyNative()) return
+    setImporting({ current: 0, total: 1 })
+    let picked: { cancelled?: boolean; tracks?: import('../native/playback').NativeFile[] }
+    try {
+      picked = await nativePlayback.pickFolder()
+    } catch {
+      setImporting(null)
+      flash('Could not open that folder.')
+      return
+    }
+    if (picked.cancelled || !picked.tracks) {
+      setImporting(null)
+      return
+    }
+    const existing = new Set(tracksRef.current.map((track) => track.dedupeKey))
+    const created: Track[] = []
+    const total = picked.tracks.length
+    let added = 0
+    for (const file of picked.tracks) {
+      added += 1
+      setImporting({ current: added, total: Math.max(total, 1) })
+      if (!file.uri || existing.has(file.uri)) continue
+      const named = titleFromFileName(file.name || 'song')
+      const track: Track = {
+        id: crypto.randomUUID(),
+        title: file.title.trim() || named.title,
+        artist: file.artist.trim(),
+        album: file.album.trim(),
+        albumArtist: '',
+        trackNo: named.trackNo,
+        year: '',
+        duration: file.durationMs > 0 ? file.durationMs / 1000 : null,
+        fileName: file.name || 'song',
+        mime: 'audio/*',
+        size: file.size || 0,
+        dedupeKey: file.uri,
+        storage: 'native',
+        nativeUri: file.uri,
+        artworkPath: file.artworkPath || undefined,
+        hasArt: Boolean(file.artworkPath),
+        artMime: file.artworkPath ? 'image/jpeg' : null,
+        addedAt: Date.now(),
+      }
+      await putTrackBundle(track, null, null, null)
+      existing.add(file.uri)
+      created.push(track)
+    }
+    if (created.length) {
+      const merged = await fillBorrowedTags([...tracksRef.current, ...created])
+      const nextTracks = merged.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+      tracksRef.current = nextTracks
+      setTracks(nextTracks)
+      flash(`Added ${created.length} songs. They stay in that folder.`)
+    } else if (total === 0) {
+      flash('No audio files in that folder.')
+    } else {
+      flash('Those songs are already in the library.')
+    }
+    setImporting(null)
+  }
+
   const removeTrack = async (id: string) => {
     await deleteTrackBundle(id)
     const url = urls.current.get(id)
@@ -902,6 +1075,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       currentTrack: active,
       dismissToast: () => setToast(null),
       addLocal,
+      importDeviceFolder,
       removeTrack,
       updateTrackDetails,
       playTrack: async (id, queueIds) => {
@@ -912,6 +1086,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       next,
       prev,
       seek: (seconds) => {
+        if (isKittyNative()) {
+          positionRef.current = seconds
+          setCurrentTime(seconds)
+          void nativePlayback.seek(Math.round(seconds * 1000))
+          return
+        }
         engineRef.current?.seek(seconds)
         positionRef.current = seconds
         setCurrentTime(seconds)
@@ -922,6 +1102,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         volumeRef.current = next
         setVolumeState(next)
         engineRef.current?.setVolume(next)
+        if (isKittyNative()) void nativePlayback.setVolume(next)
         schedulePersist()
       },
       toggleShuffle: () => {
@@ -929,19 +1110,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const on = !current.shuffle
         const applied = applyShuffle(current.ids, current.index, on, snapshotRef.current)
         commitQueue({ ...current, ids: applied.ids, index: applied.index, shuffle: on }, applied.snapshot)
-        if (statusRef.current === 'playing') void warmAhead(applied.ids, applied.index)
+        if (isKittyNative()) pushNative(applied.ids, applied.index, statusRef.current === 'playing', Math.round(positionRef.current * 1000))
+        else if (statusRef.current === 'playing') void warmAhead(applied.ids, applied.index)
       },
       cycleRepeatMode: () => {
         const current = queueRef.current
         const repeat = cycleRepeat(current.repeat)
         commitQueue({ ...current, repeat })
-        if (statusRef.current === 'playing') void warmAhead(current.ids, current.index)
+        if (isKittyNative()) void nativePlayback.setRepeat(repeat)
+        else if (statusRef.current === 'playing') void warmAhead(current.ids, current.index)
       },
       moveQueue: (from, to) => {
         const current = queueRef.current
         const moved = moveQueueItem(current.ids, current.index, from, to)
         commitQueue({ ...current, ids: moved.ids, index: moved.index })
-        if (statusRef.current !== 'idle') void warmAhead(moved.ids, moved.index)
+        if (isKittyNative()) pushNative(moved.ids, moved.index, statusRef.current === 'playing', Math.round(positionRef.current * 1000))
+        else if (statusRef.current !== 'idle') void warmAhead(moved.ids, moved.index)
       },
       removeFromQueue: (index) => {
         const current = queueRef.current
@@ -951,9 +1135,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (removed.ids.length === 0) {
           engineRef.current?.pause()
           engineRef.current?.prime(null)
+          if (isKittyNative()) void nativePlayback.stop()
           loadedId.current = null
           setStatus('idle')
           statusRef.current = 'idle'
+          return
+        }
+        if (isKittyNative()) {
+          if (removed.ids.length === 0) void nativePlayback.stop()
+          else pushNative(removed.ids, removed.index, wasCurrent && statusRef.current === 'playing', wasCurrent ? 0 : Math.round(positionRef.current * 1000))
           return
         }
         if (wasCurrent && statusRef.current === 'playing') void startAt(removed.ids, removed.index)
@@ -961,6 +1151,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearQueue: () => {
         engineRef.current?.pause()
         engineRef.current?.prime(null)
+        if (isKittyNative()) void nativePlayback.stop()
         loadedId.current = null
         setStatus('idle')
         statusRef.current = 'idle'
@@ -971,7 +1162,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const current = queueRef.current
         const ids = [...current.ids, id]
         commitQueue({ ...current, ids })
-        if (statusRef.current === 'playing') void warmAhead(ids, current.index)
+        if (isKittyNative() && statusRef.current === 'playing') {
+          pushNative(ids, current.index, true, Math.round(positionRef.current * 1000))
+        } else if (statusRef.current === 'playing') void warmAhead(ids, current.index)
       },
       playNext: (id) => {
         const current = queueRef.current
@@ -982,7 +1175,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const ids = current.ids.slice()
         ids.splice(current.index + 1, 0, id)
         commitQueue({ ...current, ids })
-        if (statusRef.current === 'playing') void warmAhead(ids, current.index)
+        if (isKittyNative() && statusRef.current === 'playing') {
+          pushNative(ids, current.index, true, Math.round(positionRef.current * 1000))
+        } else if (statusRef.current === 'playing') void warmAhead(ids, current.index)
       },
       createPlaylist: async (name) => {
         const trimmed = name.trim()
@@ -1094,6 +1289,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       openSuno: (id) => {
         engineRef.current?.pause()
+        if (isKittyNative()) {
+          holdRef.current = true
+          void nativePlayback.pause()
+        }
         setStatus('paused')
         statusRef.current = 'paused'
         setActiveSunoId(id)
@@ -1113,6 +1312,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (queueRef.current.ids[queueRef.current.index] === id) setArtStamp((n) => n + 1)
       },
       artUrlFor: async (id) => {
+        const track = tracksRef.current.find((item) => item.id === id)
+        if (track?.artworkPath) return nativeArtworkUrl(track.artworkPath)
         const cached = cachedArtUrl(id)
         if (cached) return cached
         const blob = await getArtBlob(id)

@@ -75,5 +75,6 @@ export function applyBorrow(track: Track, donor: Track): Track {
     albumArtist: donor.albumArtist || track.albumArtist,
     hasArt: donor.hasArt || track.hasArt,
     artMime: donor.hasArt ? donor.artMime : track.artMime,
+    artworkPath: donor.artworkPath || track.artworkPath,
   }
 }

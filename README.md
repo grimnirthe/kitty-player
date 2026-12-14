@@ -2,6 +2,12 @@
 
 A personal music player for a phone. Songs you add stay on the device. Suno links open in Suno’s player. There is no Kitty Player account.
 
+## Android app
+
+The sideload APK uses this same screen and a native player, so the queue keeps going with the screen off. Download the APK from the GitHub Releases page, open it in Chrome, and allow installs when Android asks. Then open Kitty Player and tap Add folder. The songs stay in that folder. The app does not change the files.
+
+In Android settings, set Kitty Player’s battery use to Unrestricted. If the home-screen icon is still Chrome, set Chrome instead.
+
 ## Install on a Motorola Moto G
 
 Use Chrome. An in-app browser (from another app) will not install it or keep playing reliably.
