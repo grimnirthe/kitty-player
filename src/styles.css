@@ -12,6 +12,7 @@
   --glow: rgba(155, 92, 255, 0.32);
   --wash: rgba(155, 92, 255, 0.12);
   --outside: #07060b;
+  --dock: rgba(17, 13, 24, 0.94);
   --now-bg: #140f1e;
   --sheet-bg: #1a1426;
   --placeholder-bg: #2a1848;
@@ -36,6 +37,7 @@ html[data-skin='phonk'] {
   --glow: rgba(197, 200, 208, 0.28);
   --wash: rgba(197, 200, 208, 0.1);
   --outside: #07040a;
+  --dock: rgba(18, 8, 20, 0.94);
   --now-bg: #140c18;
   --sheet-bg: #1a1022;
   --placeholder-bg: #241428;
@@ -55,6 +57,7 @@ html[data-skin='synthwave'] {
   --glow: rgba(255, 106, 61, 0.35);
   --wash: rgba(255, 106, 61, 0.12);
   --outside: #090412;
+  --dock: rgba(20, 8, 32, 0.94);
   --now-bg: #1a0a28;
   --sheet-bg: #220e32;
   --placeholder-bg: #3a1458;
@@ -74,6 +77,7 @@ html[data-skin='hyperpop'] {
   --glow: rgba(255, 79, 163, 0.28);
   --wash: rgba(255, 79, 163, 0.14);
   --outside: #ffd6ee;
+  --dock: rgba(255, 236, 247, 0.96);
   --now-bg: #fff0f8;
   --sheet-bg: #fff7fc;
   --placeholder-bg: #ffd0ef;
@@ -94,6 +98,7 @@ html[data-skin='metal'] {
   --glow: rgba(196, 25, 42, 0.35);
   --wash: rgba(196, 25, 42, 0.12);
   --outside: #050505;
+  --dock: rgba(12, 12, 12, 0.94);
   --now-bg: #101010;
   --sheet-bg: #141414;
   --placeholder-bg: #2a1214;
@@ -113,6 +118,7 @@ html[data-skin='lofi'] {
   --glow: rgba(196, 165, 116, 0.3);
   --wash: rgba(196, 165, 116, 0.12);
   --outside: #1a1511;
+  --dock: rgba(44, 36, 28, 0.94);
   --now-bg: #342b22;
   --sheet-bg: #3a3128;
   --placeholder-bg: #5a4838;
@@ -132,6 +138,7 @@ html[data-skin='glitch'] {
   --glow: rgba(182, 255, 60, 0.28);
   --wash: rgba(182, 255, 60, 0.1);
   --outside: #030503;
+  --dock: rgba(7, 10, 7, 0.94);
   --now-bg: #0c120c;
   --sheet-bg: #121812;
   --placeholder-bg: #1c2c14;
@@ -602,7 +609,8 @@ button:disabled { opacity: 0.4; }
 .dock {
   position: relative;
   z-index: 5;
-  background: rgba(17, 13, 24, 0.94);
+  background: var(--dock);
+  color: var(--text);
   border-top: 1px solid var(--line);
   padding-bottom: max(8px, env(safe-area-inset-bottom));
 }
