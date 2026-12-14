@@ -40,12 +40,12 @@ import { PlaybackEngine } from './engine'
 import { bindSessionActions, publishPosition, publishSession } from './mediaSession'
 import {
   applyShuffle,
+  aheadIndexes,
   autoAdvance,
   cycleRepeat,
   emptyQueue,
   moveItem,
   moveQueueItem,
-  peekAutoNext,
   removeIdEverywhere,
   trackStuckAtEnd,
   removeQueueAt,
@@ -197,10 +197,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const errorRef = useRef<() => void>(() => {})
   const stallRef = useRef<() => void>(() => {})
   const timeRef = useRef<(current: number, length: number) => void>(() => {})
-  const primeGen = useRef(0)
-  const handoffTimer = useRef(0)
   const handedFrom = useRef<string | null>(null)
-  const nearEndAt = useRef(0)
+  const holdRef = useRef(false)
+  const vizRef = useRef(false)
+  const warming = useRef(false)
   const startGen = useRef(0)
   const actionsRef = useRef({
     play: () => {},
@@ -265,46 +265,53 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     statusRef.current = 'playing'
   }
 
-  const primeFrom = async (ids: string[], index: number) => {
-    const token = ++primeGen.current
-    const engine = engineRef.current
-    if (!engine) return
-    const nextIndex = peekAutoNext({ ...queueRef.current, ids, index })
-    if (nextIndex == null) {
-      if (token === primeGen.current) engine.prime(null)
-      return
-    }
-    const nextId = ids[nextIndex]
-    const track = tracksRef.current.find((item) => item.id === nextId)
+  const announce = (id: string, playing: boolean) => {
+    const track = tracksRef.current.find((item) => item.id === id)
     if (!track) {
-      if (token === primeGen.current) engine.prime(null)
+      publishSession(null, playing)
       return
     }
-    const blob = await loadPlayable(track)
-    if (token !== primeGen.current) return
-    if (!blob) {
-      engine.prime(null)
-      return
-    }
-    engine.prime(nextId, remember(nextId, blob))
+    publishSession(
+      {
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        artworkUrl: cachedArtUrl(track.id),
+        artworkType: track.artMime,
+      },
+      playing,
+    )
   }
 
-  const armHandoff = (ids: string[], index: number) => {
-    window.clearTimeout(handoffTimer.current)
-    const id = ids[index]
-    const poke = () => {
-      handoffTimer.current = window.setTimeout(() => {
-        const engine = engineRef.current
-        if (!engine) return
-        if (engine.isPlaying() && loadedId.current === id) return
-        if (engine.isStarting()) {
-          poke()
-          return
-        }
-        void startAt(ids, index, true)
-      }, 3000)
+  const warmAhead = async (ids: string[], index: number) => {
+    if (warming.current) return
+    warming.current = true
+    try {
+      const ahead = aheadIndexes({ ...queueRef.current, ids, index }, 2)
+      const engine = engineRef.current
+      if (ahead.length === 0) {
+        engine?.prime(null)
+        return
+      }
+      for (const nextIndex of ahead) {
+        const id = ids[nextIndex]
+        if (!id || urls.current.has(id)) continue
+        const track = tracksRef.current.find((item) => item.id === id)
+        if (!track) continue
+        const blob = await loadPlayable(track)
+        if (!blob) continue
+        const url = remember(id, blob)
+        if (nextIndex === ahead[0]) engine?.prime(id, url)
+      }
+      const keep = new Set<string>([ids[index], ...ahead.map((item) => ids[item])].filter((id): id is string => Boolean(id)))
+      for (const [id, url] of urls.current) {
+        if (keep.has(id)) continue
+        URL.revokeObjectURL(url)
+        urls.current.delete(id)
+      }
+    } finally {
+      warming.current = false
     }
-    poke()
   }
 
   const startAt = async (ids: string[], index: number, replaceUrl = false) => {
@@ -313,7 +320,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const engine = engineRef.current
     if (!track || !engine) return
     if (!replaceUrl && loadedId.current === id && engine.isPlaying()) {
-      void primeFrom(ids, index)
+      void warmAhead(ids, index)
       return
     }
     const generation = ++startGen.current
@@ -332,13 +339,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       await engine.playUrl(remember(id, blob, replaceUrl))
       if (generation !== startGen.current) return
       markPlaying(id)
+      announce(id, true)
       const resume = resumeRef.current
       if (resume && resume.id === id && resume.position > 1) {
         engine.seek(resume.position)
         setCurrentTime(resume.position)
         resumeRef.current = null
       }
-      await primeFrom(ids, index)
+      await warmAhead(ids, index)
     } catch {
       if (generation !== startGen.current) return
       setNeedsTap(true)
@@ -350,23 +358,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const beginTrack = (ids: string[], index: number) => {
     const id = ids[index]
     const engine = engineRef.current
-    const cached = urls.current.get(id)
-    const generation = ++startGen.current
+    const cached = id ? urls.current.get(id) : undefined
     if (engine && cached) {
       loadedId.current = id
-      armHandoff(ids, index)
-      void engine.playUrl(cached).then(() => {
-        if (generation !== startGen.current) return
-        markPlaying(id)
-        void primeFrom(ids, index)
-      }).catch(() => {
-        // The timer reads the file again and starts it. Don't drop the
-        // lock-screen session before that retry.
+      holdRef.current = false
+      void engine.playUrl(cached).catch(() => {
+        setNeedsTap(true)
+        setStatus('paused')
+        statusRef.current = 'paused'
       })
-      return
+      markPlaying(id)
+      announce(id, true)
+      void warmAhead(ids, index)
+      return true
     }
-    armHandoff(ids, index)
     void startAt(ids, index)
+    return false
   }
 
   endedRef.current = () => {
@@ -377,9 +384,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const engine = engineRef.current
     if (step === 'replay') {
       handedFrom.current = null
-      engine?.seek(0)
+      holdRef.current = false
+      void engine?.replay().catch(() => setNeedsTap(true))
       setCurrentTime(0)
-      void engine?.resume().catch(() => setNeedsTap(true))
+      if (fromId) {
+        markPlaying(fromId)
+        announce(fromId, true)
+      }
       return
     }
     if (step === 'stop') {
@@ -387,21 +398,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setStatus('paused')
       statusRef.current = 'paused'
       engine?.prime(null)
+      if (fromId) announce(fromId, false)
       return
     }
     handedFrom.current = fromId
-    nearEndAt.current = 0
-    commitQueue({ ...current, index: step.index })
     beginTrack(current.ids, step.index)
+    commitQueue({ ...current, index: step.index })
   }
 
   stallRef.current = () => {
-    const current = queueRef.current
-    if (current.ids.length === 0) {
-      setNeedsTap(true)
-      return
+    if (holdRef.current) return
+    const engine = engineRef.current
+    if (!engine) return
+    if (engine.hasEnded() || trackStuckAtEnd(engine.currentTime(), engine.duration(), engine.hasEnded())) {
+      endedRef.current()
     }
-    armHandoff(current.ids, current.index)
   }
 
   errorRef.current = () => {
@@ -431,6 +442,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       publishPosition(current, length)
       schedulePersist()
     }
+    const queueNow = queueRef.current
+    const playingId = queueNow.ids[queueNow.index]
+    if (
+      handedFrom.current &&
+      handedFrom.current !== playingId &&
+      current > 0.25 &&
+      !trackStuckAtEnd(current, length, false)
+    ) {
+      handedFrom.current = null
+    }
+    const missing = aheadIndexes(queueNow, 2).some((item) => !urls.current.has(queueNow.ids[item] ?? ''))
+    if (missing) void warmAhead(queueNow.ids, queueNow.index)
+    if (holdRef.current || statusRef.current !== 'playing') return
+    if (document.visibilityState === 'hidden' && trackStuckAtEnd(current, length, false)) endedRef.current()
   }
 
   useEffect(() => {
@@ -445,6 +470,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       onPaused: () => {
         if (statusRef.current === 'idle') return
+        const live = engineRef.current
+        if (live?.isPlaying()) return
+        if (holdRef.current) {
+          statusRef.current = 'paused'
+          setStatus('paused')
+          return
+        }
+        if (live && (live.hasEnded() || trackStuckAtEnd(live.currentTime(), live.duration(), live.hasEnded()))) {
+          endedRef.current()
+          return
+        }
         statusRef.current = 'paused'
         setStatus('paused')
       },
@@ -453,36 +489,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     })
     engine.setVolume(volumeRef.current)
     engineRef.current = engine
-    const watch = window.setInterval(() => {
+    const onVisible = () => {
       const live = engineRef.current
-      if (!live || statusRef.current !== 'playing') {
-        nearEndAt.current = 0
+      if (!live) return
+      if (document.visibilityState === 'hidden') {
+        live.releaseWebAudio()
         return
       }
-      const playingId = queueRef.current.ids[queueRef.current.index]
-      if (
-        handedFrom.current &&
-        handedFrom.current !== playingId &&
-        live.currentTime() > 0.5 &&
-        !trackStuckAtEnd(live.currentTime(), live.duration(), live.hasEnded())
-      ) {
-        handedFrom.current = null
-      }
-      if (!trackStuckAtEnd(live.currentTime(), live.duration(), live.hasEnded())) {
-        nearEndAt.current = 0
-        return
-      }
-      if (!nearEndAt.current) {
-        nearEndAt.current = performance.now()
-        return
-      }
-      if (performance.now() - nearEndAt.current < 3000) return
-      nearEndAt.current = 0
-      endedRef.current()
-    }, 500)
+      if (vizRef.current) live.setVisualizer(true)
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
-      window.clearInterval(watch)
-      window.clearTimeout(handoffTimer.current)
+      document.removeEventListener('visibilitychange', onVisible)
       engine.dispose()
       engineRef.current = null
     }
@@ -593,11 +611,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const current = queueRef.current
     if (!engine || current.ids.length === 0) return
     if (statusRef.current === 'playing') {
+      holdRef.current = true
       engine.pause()
       setStatus('paused')
       statusRef.current = 'paused'
       return
     }
+    holdRef.current = false
     const id = current.ids[current.index]
     if (loadedId.current !== id || engine.hasEnded()) {
       await startAt(current.ids, current.index)
@@ -617,6 +637,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const current = queueRef.current
     const index = skipNext(current)
     if (index == null) return
+    holdRef.current = false
     handedFrom.current = null
     commitQueue({ ...current, index })
     beginTrack(current.ids, index)
@@ -640,12 +661,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   actionsRef.current = {
     play: () => {
+      holdRef.current = false
       void toggle()
     },
     pause: () => {
+      holdRef.current = true
       engineRef.current?.pause()
       setStatus('paused')
       statusRef.current = 'paused'
+      const id = queueRef.current.ids[queueRef.current.index]
+      if (id) announce(id, false)
     },
     next,
     prev,
@@ -904,19 +929,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const on = !current.shuffle
         const applied = applyShuffle(current.ids, current.index, on, snapshotRef.current)
         commitQueue({ ...current, ids: applied.ids, index: applied.index, shuffle: on }, applied.snapshot)
-        if (statusRef.current === 'playing') void primeFrom(applied.ids, applied.index)
+        if (statusRef.current === 'playing') void warmAhead(applied.ids, applied.index)
       },
       cycleRepeatMode: () => {
         const current = queueRef.current
         const repeat = cycleRepeat(current.repeat)
         commitQueue({ ...current, repeat })
-        if (statusRef.current === 'playing') void primeFrom(current.ids, current.index)
+        if (statusRef.current === 'playing') void warmAhead(current.ids, current.index)
       },
       moveQueue: (from, to) => {
         const current = queueRef.current
         const moved = moveQueueItem(current.ids, current.index, from, to)
         commitQueue({ ...current, ids: moved.ids, index: moved.index })
-        if (statusRef.current !== 'idle') void primeFrom(moved.ids, moved.index)
+        if (statusRef.current !== 'idle') void warmAhead(moved.ids, moved.index)
       },
       removeFromQueue: (index) => {
         const current = queueRef.current
@@ -946,7 +971,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const current = queueRef.current
         const ids = [...current.ids, id]
         commitQueue({ ...current, ids })
-        if (statusRef.current === 'playing') void primeFrom(ids, current.index)
+        if (statusRef.current === 'playing') void warmAhead(ids, current.index)
       },
       playNext: (id) => {
         const current = queueRef.current
@@ -957,7 +982,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         const ids = current.ids.slice()
         ids.splice(current.index + 1, 0, id)
         commitQueue({ ...current, ids })
-        if (statusRef.current === 'playing') void primeFrom(ids, current.index)
+        if (statusRef.current === 'playing') void warmAhead(ids, current.index)
       },
       createPlaylist: async (name) => {
         const trimmed = name.trim()
@@ -1076,7 +1101,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       closeSuno: () => setActiveSunoId(null),
       reimportFiles,
       setVisualizer: (on: boolean) => {
+        vizRef.current = on
         setVisualizerOn(on)
+        if (on && document.visibilityState === 'hidden') return
         engineRef.current?.setVisualizer(on)
       },
       sampleVisualizer: () => engineRef.current?.levels() ?? null,

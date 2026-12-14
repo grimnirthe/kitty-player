@@ -50,7 +50,7 @@ export class PlaybackEngine {
 
   private wire(el: HTMLAudioElement): void {
     el.addEventListener('ended', () => {
-      if (this.disposed || el !== this.active) return
+      if (this.disposed || el !== this.active || !el.ended) return
       this.handlers.onEnded()
     })
     el.addEventListener('timeupdate', () => {
@@ -60,11 +60,17 @@ export class PlaybackEngine {
     })
     el.addEventListener('playing', () => {
       if (el !== this.active) return
+      this.starting = false
+      this.ignoreTransport = false
       this.handlers.onPlaying()
     })
     el.addEventListener('pause', () => {
       if (this.ignoreTransport || el !== this.active || el.ended) return
       this.handlers.onPaused()
+    })
+    el.addEventListener('stalled', () => {
+      if (this.disposed || el !== this.active) return
+      this.handlers.onStall()
     })
     el.addEventListener('error', () => {
       if (this.ignoreTransport || el !== this.active || !el.getAttribute('src')) return
@@ -93,15 +99,31 @@ export class PlaybackEngine {
     this.currentUrl = url
     if (!same) this.active.src = url
     this.active.volume = this.volume
-    const release = () => {
-      this.starting = false
-      window.setTimeout(() => {
-        this.ignoreTransport = false
-      }, 800)
-    }
     const pending = this.active.play()
-    void pending.then(release, release)
+    void pending.then(
+      () => {
+        this.starting = false
+      },
+      () => {
+        this.starting = false
+        this.ignoreTransport = false
+      },
+    )
     return pending
+  }
+
+  /** Restart the song that just ended. play() runs before this returns. */
+  replay(): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    this.ignoreTransport = true
+    this.starting = true
+    try {
+      this.active.currentTime = 0
+    } catch {
+      // The element may not have metadata yet.
+    }
+    this.active.volume = this.volume
+    return this.playUrl(this.currentUrl || this.active.src)
   }
 
   /** Remember the next object URL. Do not open it on a second element. */
@@ -139,11 +161,10 @@ export class PlaybackEngine {
     this.active.volume = this.volume
     try {
       await this.active.play()
-    } finally {
+    } catch (error) {
       this.starting = false
-      window.setTimeout(() => {
-        this.ignoreTransport = false
-      }, 800)
+      this.ignoreTransport = false
+      throw error
     }
   }
 
@@ -207,6 +228,22 @@ export class PlaybackEngine {
     void ctx.resume()
     this.audioCtx = ctx
     this.analyser = analyser
+    ctx.addEventListener('statechange', () => {
+      if (this.audioCtx !== ctx) return
+      if (ctx.state === 'suspended' && document.visibilityState === 'hidden') {
+        this.releaseWebAudio()
+      }
+    })
+  }
+
+  /**
+   * Drop Web Audio while the screen is off. A suspended AudioContext
+   * silences the element that is routed through it. play() is called
+   * on a fresh element before this returns.
+   */
+  releaseWebAudio(): void {
+    if (!this.audioCtx) return
+    this.detachVisualizer()
   }
 
   private detachVisualizer(): void {
