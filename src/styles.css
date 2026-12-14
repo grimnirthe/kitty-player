@@ -41,7 +41,7 @@ html[data-skin='phonk'] {
   --now-bg: #140c18;
   --sheet-bg: #1a1022;
   --placeholder-bg: #241428;
-  --mark-filter: grayscale(0.35) brightness(1.2) drop-shadow(0 0 10px rgba(210, 214, 222, 0.55));
+  --mark-filter: grayscale(1) brightness(1.3) drop-shadow(0 0 10px rgba(210, 214, 222, 0.55));
 }
 html[data-skin='synthwave'] {
   --bg: #140820;
@@ -61,7 +61,7 @@ html[data-skin='synthwave'] {
   --now-bg: #1a0a28;
   --sheet-bg: #220e32;
   --placeholder-bg: #3a1458;
-  --mark-filter: hue-rotate(-28deg) saturate(1.35) drop-shadow(0 0 10px rgba(255, 106, 61, 0.65));
+  --mark-filter: hue-rotate(140deg) saturate(1.75) drop-shadow(0 0 10px rgba(255, 106, 61, 0.65));
 }
 html[data-skin='hyperpop'] {
   --bg: #ffe6f6;
@@ -81,7 +81,7 @@ html[data-skin='hyperpop'] {
   --now-bg: #fff0f8;
   --sheet-bg: #fff7fc;
   --placeholder-bg: #ffd0ef;
-  --mark-filter: hue-rotate(58deg) saturate(1.55) drop-shadow(0 0 8px rgba(255, 79, 163, 0.5));
+  --mark-filter: hue-rotate(58deg) saturate(1.6) drop-shadow(0 0 8px rgba(255, 79, 163, 0.5));
   color-scheme: light;
 }
 html[data-skin='metal'] {
@@ -102,7 +102,7 @@ html[data-skin='metal'] {
   --now-bg: #101010;
   --sheet-bg: #141414;
   --placeholder-bg: #2a1214;
-  --mark-filter: hue-rotate(58deg) saturate(1.4) drop-shadow(0 0 10px rgba(196, 25, 42, 0.65));
+  --mark-filter: hue-rotate(90deg) saturate(1.8) drop-shadow(0 0 10px rgba(196, 25, 42, 0.65));
 }
 html[data-skin='lofi'] {
   --bg: #2c241c;
@@ -122,7 +122,7 @@ html[data-skin='lofi'] {
   --now-bg: #342b22;
   --sheet-bg: #3a3128;
   --placeholder-bg: #5a4838;
-  --mark-filter: sepia(0.65) saturate(0.7) drop-shadow(0 0 8px rgba(196, 165, 116, 0.45));
+  --mark-filter: sepia(0.85) saturate(1.35) brightness(1.02) drop-shadow(0 0 8px rgba(196, 165, 116, 0.45));
 }
 html[data-skin='glitch'] {
   --bg: #070a07;
@@ -142,7 +142,7 @@ html[data-skin='glitch'] {
   --now-bg: #0c120c;
   --sheet-bg: #121812;
   --placeholder-bg: #1c2c14;
-  --mark-filter: hue-rotate(95deg) saturate(1.6) drop-shadow(0 0 10px rgba(182, 255, 60, 0.55));
+  --mark-filter: hue-rotate(220deg) saturate(1.85) drop-shadow(0 0 10px rgba(182, 255, 60, 0.55));
 }
 html[data-skin='synthwave'] .stars {
   opacity: 0.16;
