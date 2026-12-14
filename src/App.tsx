@@ -10,7 +10,6 @@ import { isKittyNative, nativePlayback } from './native/playback'
 import { LaunchSplash, shouldShowSplash } from './ui/Splash'
 import { PlaylistsView } from './ui/PlaylistsView'
 import { QueueView } from './ui/QueueView'
-import { Sheet } from './ui/bits'
 
 type Tab = 'library' | 'playlists' | 'queue'
 
@@ -38,12 +37,9 @@ function Shell() {
   const [splash, setSplash] = useState(false)
   const nowRef = useRef(false)
   nowRef.current = now
-  const [setup, setSetup] = useState(false)
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null)
   const [hideInstall, setHideInstall] = useState(() => localStorage.getItem('kitty-install-dismissed') === '1')
   const [update, setUpdate] = useState<(() => void) | null>(null)
-  const [crashNote, setCrashNote] = useState('')
-  const [crashLog, setCrashLog] = useState('')
   const reimportRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => listenForAppUpdate((apply) => setUpdate(() => apply)), [])
@@ -66,17 +62,6 @@ function Shell() {
       cancel = true
     }
   }, [])
-
-  const copyCrashLog = async () => {
-    const text = (await nativePlayback.copyDebugLog()).trim() || 'No crash log yet.'
-    setCrashLog(text)
-    try {
-      await navigator.clipboard.writeText(text)
-      setCrashNote('Copied. Paste it into a message.')
-    } catch {
-      setCrashNote('Select the log below and copy it.')
-    }
-  }
 
   useEffect(() => {
     const onHide = () => document.documentElement.classList.toggle('is-hidden', document.hidden)
@@ -164,9 +149,6 @@ function Shell() {
             <h1>Kitty Player</h1>
           </div>
         </div>
-        <button type="button" className="icon-btn" data-testid="setup-open" onClick={() => setSetup(true)}>
-          Phone setup
-        </button>
       </header>
 
       {player.linkedCount > 0 && (
@@ -305,39 +287,6 @@ function Shell() {
         <div className="toast" role="status" data-testid="toast">
           {player.toast}
         </div>
-      )}
-      {setup && (
-        <Sheet title="Keep it playing" onClose={() => setSetup(false)}>
-          <div className="setup">
-            <p>On a Moto G, install from Chrome, then tell Android not to put Kitty Player to sleep.</p>
-            <ol>
-              <li>Open this page in Chrome. Tap the menu (three dots), then Install app. If that row is missing, choose Add to Home screen.</li>
-              <li>Open Kitty Player from the new home screen icon.</li>
-              <li>Settings → Apps → See all apps → Kitty Player → App battery usage → Unrestricted. On older Android it is Settings → Battery → Battery optimization → Kitty Player → Don’t optimize.</li>
-              <li>Turn off Pause app activity if unused.</li>
-              <li>Leave Battery saver and Extreme power saver off while you listen. In recent apps, lock Kitty Player so a swipe doesn’t close it.</li>
-            </ol>
-            <p>Lock-screen and Bluetooth buttons use the phone’s media controls. Local songs are lined up before the current one ends.</p>
-            <button
-              type="button"
-              data-testid="viz-toggle"
-              aria-pressed={player.visualizer}
-              onClick={() => player.setVisualizer(!player.visualizer)}
-            >
-              Cover visualizer: {player.visualizer ? 'On' : 'Off'}
-            </button>
-            <p>Off by default. Turning it on routes sound through the browser’s audio graph, which can stop playback when the screen is off. Turn it off to use the normal player again.</p>
-            {isKittyNative() && (
-              <>
-                <button type="button" data-testid="copy-crash-log" onClick={() => void copyCrashLog()}>
-                  Copy crash log
-                </button>
-                {crashNote && <p>{crashNote}</p>}
-                {crashLog && <pre className="hint">{crashLog}</pre>}
-              </>
-            )}
-          </div>
-        </Sheet>
       )}
     </div>
   )
