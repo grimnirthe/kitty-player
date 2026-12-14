@@ -216,21 +216,25 @@ describe('borrowed tags', () => {
     ...partial,
   })
 
-  it('strips mastered copies and extensions', () => {
-    expect(baseTitle('^.$ (mastered)')).toBe(baseTitle('^.$'))
-    expect(baseTitle('^.$ (mastered) (1)')).toBe('^.$')
-    expect(baseTitle('0 0 (mastered)')).toBe('0 0')
+  it('strips mastered copies, extensions, and symbols', () => {
     expect(baseTitle('404 (mastered) (1)')).toBe('404')
     expect(baseTitle('404 (MASTERED).wav')).toBe('404')
-    expect(baseTitle('  Hello   World  ')).toBe('hello world')
+    expect(baseTitle('  Hello   World  ')).toBe('helloworld')
+    expect(baseTitle('deflock:')).toBe('deflock')
+    expect(baseTitle('deflock')).toBe('deflock')
+    expect(baseTitle('00****')).toBe('00')
+    expect(baseTitle('00')).toBe('00')
+    expect(baseTitle('Café!')).toBe('café')
+    expect(baseTitle('^.$ (mastered) (1)')).toBe('')
+    expect(baseTitle('^.$')).toBe('')
   })
 
   it('copies artist, album, and art from the tagged match', () => {
-    const wav = track({ id: 'wav', title: '^.$ (mastered) (1)' })
-    const plain = track({ id: 'plain', title: '^.$', artist: 'grimnirthe' })
+    const wav = track({ id: 'wav', title: '404 (mastered) (1)' })
+    const plain = track({ id: 'plain', title: '404', artist: 'grimnirthe' })
     const tagged = track({
       id: 'mp3',
-      title: '^.$',
+      title: '404',
       artist: 'grimnirthe',
       album: 'Night',
       hasArt: true,
@@ -240,11 +244,56 @@ describe('borrowed tags', () => {
     const plans = planBorrow([wav, plain, tagged, orphan])
     expect(plans).toEqual([{ id: 'wav', donorId: 'mp3' }])
     expect(applyBorrow(wav, tagged)).toMatchObject({
-      title: '^.$ (mastered) (1)',
+      title: '404 (mastered) (1)',
       artist: 'grimnirthe',
       album: 'Night',
       hasArt: true,
     })
+  })
+
+  it('matches through punctuation and skips a title that becomes empty', () => {
+    const deflockWav = track({ id: 'deflock-wav', title: 'deflock' })
+    const deflockMp3 = track({
+      id: 'deflock-mp3',
+      title: 'deflock:',
+      artist: 'grimnirthe',
+      album: 'Night',
+      hasArt: true,
+      artMime: 'image/jpeg',
+    })
+    const zeros = track({ id: 'zeros', title: '00' })
+    const stars = track({ id: 'stars', title: '00****', artist: 'grimnirthe', album: 'Night' })
+    const marks = track({ id: 'marks', title: '^.$' })
+    const otherMarks = track({ id: 'other-marks', title: '***', artist: 'grimnirthe' })
+    const plans = planBorrow([deflockWav, deflockMp3, zeros, stars, marks, otherMarks])
+    expect(plans).toEqual([
+      { id: 'deflock-wav', donorId: 'deflock-mp3' },
+      { id: 'zeros', donorId: 'stars' },
+    ])
+  })
+
+  it('prefers an exact title, then cover art', () => {
+    const wav = track({ id: 'wav', title: 'deflock' })
+    const exact = track({ id: 'exact', title: 'deflock', artist: 'grimnirthe' })
+    const punctuated = track({
+      id: 'punct',
+      title: 'deflock:',
+      artist: 'other',
+      hasArt: true,
+      artMime: 'image/jpeg',
+    })
+    expect(planBorrow([wav, exact, punctuated])).toEqual([{ id: 'wav', donorId: 'exact' }])
+
+    const loose = track({ id: 'loose', title: '00' })
+    const plain = track({ id: 'plain', title: '00****', artist: 'a' })
+    const art = track({
+      id: 'art',
+      title: '00!!',
+      artist: 'b',
+      hasArt: true,
+      artMime: 'image/png',
+    })
+    expect(planBorrow([loose, plain, art])).toEqual([{ id: 'loose', donorId: 'art' }])
   })
 })
 

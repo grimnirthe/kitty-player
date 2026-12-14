@@ -4,8 +4,8 @@ import type { Track } from '../types'
 const MASTERED = /\s*\(\s*mastered\s*\)\s*$/i
 const COPY_NUMBER = /\s*\(\s*\d+\s*\)\s*$/
 
-/** Compare key: no extension, no (mastered)/(1) suffixes, case and space folded. */
-export function baseTitle(title: string): string {
+/** Title after suffix, extension, case, and whitespace folding. Punctuation stays. */
+export function foldedTitle(title: string): string {
   let text = title.trim()
   if (isAudioFileName(text)) {
     const ext = fileExtension(text)
@@ -19,12 +19,28 @@ export function baseTitle(title: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
+/**
+ * Compare key. Same folds as `foldedTitle`, then every character that is not
+ * a letter or digit is dropped. An empty result must not be used as a match.
+ */
+export function baseTitle(title: string): string {
+  return foldedTitle(title).replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
 export function needsBorrowedTags(track: Pick<Track, 'artist' | 'album' | 'hasArt'>): boolean {
   return !track.artist.trim() && !track.album.trim() && !track.hasArt
 }
 
 function isTagged(track: Track): boolean {
   return Boolean(track.artist.trim() || track.album.trim() || track.hasArt)
+}
+
+/** Exact folded title first, then a donor that has cover art. */
+function pickDonor(track: Track, options: Track[]): Track {
+  const wanted = foldedTitle(track.title)
+  const exact = options.filter((donor) => foldedTitle(donor.title) === wanted)
+  const pool = exact.length > 0 ? exact : options
+  return pool.find((donor) => donor.hasArt) ?? pool[0]
 }
 
 /** Prefer a donor that has cover art when several share the base title. */
@@ -42,10 +58,10 @@ export function planBorrow(tracks: Track[]): { id: string; donorId: string }[] {
   for (const track of tracks) {
     if (!needsBorrowedTags(track)) continue
     const key = baseTitle(track.title)
+    if (!key) continue
     const options = (donors.get(key) ?? []).filter((donor) => donor.id !== track.id)
     if (options.length === 0) continue
-    const withArt = options.filter((donor) => donor.hasArt)
-    const donor = (withArt.length > 0 ? withArt : options)[0]
+    const donor = pickDonor(track, options)
     plans.push({ id: track.id, donorId: donor.id })
   }
   return plans
