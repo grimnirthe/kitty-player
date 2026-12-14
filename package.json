@@ -7,11 +7,13 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "build:echoes": "KITTY_BASE=/player/ npm run build",
+    "build:android": "KITTY_NATIVE=1 npm run build && npx cap sync android",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/core": "^7.6.11",
     "@fontsource/fredoka": "^5.2.5",
     "@fontsource/nunito": "^5.2.5",
     "idb": "^8.0.2",
@@ -19,6 +21,8 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",

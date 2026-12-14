@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { displayAlbum, displayArtist, groupAlbums, groupArtists } from '../lib/group'
 import { formatBytes, formatTime } from '../lib/format'
 import { canPickDirectory, canPickFiles, filesFromInput, pickAudioDirectory, pickAudioFiles } from '../lib/pickers'
+import { isKittyNative, nativePlayback } from '../native/playback'
 import { usePlayer } from '../player/PlayerContext'
 import type { Track } from '../types'
 import { Cover, Sheet } from './bits'
@@ -120,6 +121,10 @@ export function LibraryView() {
   }
 
   const pickSongs = () => {
+    if (isKittyNative()) {
+      void player.importDeviceFolder()
+      return
+    }
     if (!canPickFiles()) {
       fileRef.current?.click()
       return
@@ -131,6 +136,10 @@ export function LibraryView() {
   }
 
   const pickFolder = () => {
+    if (isKittyNative()) {
+      void player.importDeviceFolder()
+      return
+    }
     if (!canPickDirectory()) {
       dirRef.current?.click()
       return
@@ -228,8 +237,9 @@ export function LibraryView() {
             </button>
           )}
           <p className="hint" data-testid="storage-note">
-            {player.storageNote} {formatBytes(player.libraryBytes)} in app storage.
-            {player.persisted === false ? ' This browser may clear it if storage gets tight.' : ''}
+            {isKittyNative()
+              ? `${player.tracks.length} ${player.tracks.length === 1 ? 'song' : 'songs'} in the folder you picked. The files are not changed.`
+              : `${player.storageNote} ${formatBytes(player.libraryBytes)} in app storage.${player.persisted === false ? ' This browser may clear it if storage gets tight.' : ''}`}
           </p>
         </>
       )}
@@ -477,6 +487,8 @@ export function LibraryView() {
         </div>
       )}
 
+      {isKittyNative() && <CrashLogLink />}
+
       {menu && (
         <Sheet title={menu.title} onClose={() => setMenu(null)}>
           {!editing && !pickingPlaylist && (
@@ -572,6 +584,32 @@ export function LibraryView() {
         </Sheet>
       )}
     </section>
+  )
+}
+
+function CrashLogLink() {
+  const [note, setNote] = useState('')
+  return (
+    <p className="crash-log-line">
+      <button
+        type="button"
+        data-testid="copy-crash-log"
+        onClick={() => {
+          void (async () => {
+            const text = (await nativePlayback.copyDebugLog()).trim() || 'No crash log yet.'
+            try {
+              await navigator.clipboard.writeText(text)
+              setNote('Copied')
+            } catch {
+              setNote('Could not copy')
+            }
+          })()
+        }}
+      >
+        Copy crash log
+      </button>
+      {note ? <span className="hint">{note}</span> : null}
+    </p>
   )
 }
 

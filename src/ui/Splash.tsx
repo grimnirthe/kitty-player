@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { assetUrl } from '../lib/assetUrl'
+import { isKittyNative } from '../native/playback'
 
 let splashConsumed = false
+const SPLASH_KEY = 'kitty-splash-shown'
 
 export function shouldShowSplash(): boolean {
-  return !splashConsumed
+  if (splashConsumed) return false
+  try {
+    if (sessionStorage.getItem(SPLASH_KEY) === '1') return false
+  } catch {
+    // Private mode can block session storage. The in-memory flag still applies.
+  }
+  return true
 }
 
 export function LaunchSplash({ onDone }: { onDone: () => void }) {
@@ -16,8 +24,19 @@ export function LaunchSplash({ onDone }: { onDone: () => void }) {
     if (finished.current) return
     finished.current = true
     splashConsumed = true
+    try {
+      sessionStorage.setItem(SPLASH_KEY, '1')
+    } catch {
+      // The in-memory flag still hides the intro until the page is really reloaded.
+    }
     const video = videoRef.current
-    if (video) video.pause()
+    if (video) {
+      video.pause()
+      if (isKittyNative()) {
+        video.removeAttribute('src')
+        video.load()
+      }
+    }
     setFading(true)
   }
 
@@ -29,6 +48,15 @@ export function LaunchSplash({ onDone }: { onDone: () => void }) {
     }
     video.addEventListener('timeupdate', onTime)
     const start = async () => {
+      if (isKittyNative()) {
+        video.muted = true
+        try {
+          await video.play()
+        } catch {
+          finish()
+        }
+        return
+      }
       try {
         video.muted = false
         await video.play()

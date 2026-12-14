@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#9b5cff</color>
+    <color name="colorPrimaryDark">#110d18</color>
+    <color name="colorAccent">#c9a6ff</color>
+    <color name="kitty_background">#110d18</color>
+</resources>

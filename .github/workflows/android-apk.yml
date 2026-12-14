@@ -1,0 +1,90 @@
+name: Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install and build the web UI
+        run: npm ci && npm run build:android
+      - name: Build the APK
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          out="$GITHUB_WORKSPACE/android/app/build/outputs/apk"
+          mkdir -p "$out"
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            export KEYSTORE_PATH="$RUNNER_TEMP/release.p12"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            echo "Release signing: PKCS12 keystore"
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "$out/kitty-player.apk"
+          else
+            echo "::error::Release signing secrets are missing. Set KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD."
+            exit 1
+          fi
+      - name: Print the signing certificate fingerprint
+        run: |
+          set -euo pipefail
+          apk="$GITHUB_WORKSPACE/android/app/build/outputs/apk/kitty-player.apk"
+          roots=()
+          for root in "${ANDROID_SDK_ROOT:-}" "${ANDROID_HOME:-}" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+            if [ -n "$root" ] && [ -d "$root" ]; then
+              roots+=("$root")
+            fi
+          done
+          signer=""
+          if [ "${#roots[@]}" -gt 0 ]; then
+            signer="$(find "${roots[@]}" -type f -name apksigner | sort | tail -1 || true)"
+          fi
+          if [ -z "$signer" ]; then
+            echo "apksigner was not found, so the certificate fingerprint was not printed."
+            exit 0
+          fi
+          "$signer" verify --print-certs "$apk" | awk '/SHA-256 digest:/ { print }'
+      - name: Upload the APK on this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: kitty-player
+          path: android/app/build/outputs/apk/kitty-player.apk
+      - name: Attach the APK to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android/app/build/outputs/apk/kitty-player.apk
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Remove the previously attached debug APK
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.assets[] | select(.name=="app-debug.apk") | .id')"
+          if [ -n "$id" ]; then
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}"
+          fi
