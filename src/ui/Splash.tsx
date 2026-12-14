@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { assetUrl } from '../lib/assetUrl'
+import { isKittyNative } from '../native/playback'
 
 let splashConsumed = false
 
@@ -17,7 +18,13 @@ export function LaunchSplash({ onDone }: { onDone: () => void }) {
     finished.current = true
     splashConsumed = true
     const video = videoRef.current
-    if (video) video.pause()
+    if (video) {
+      video.pause()
+      if (isKittyNative()) {
+        video.removeAttribute('src')
+        video.load()
+      }
+    }
     setFading(true)
   }
 
@@ -29,6 +36,15 @@ export function LaunchSplash({ onDone }: { onDone: () => void }) {
     }
     video.addEventListener('timeupdate', onTime)
     const start = async () => {
+      if (isKittyNative()) {
+        video.muted = true
+        try {
+          await video.play()
+        } catch {
+          finish()
+        }
+        return
+      }
       try {
         video.muted = false
         await video.play()
