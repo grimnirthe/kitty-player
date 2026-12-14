@@ -29,6 +29,19 @@ export function peekAutoNext(queue: QueueModel): number | null {
   return step.index
 }
 
+/** The next songs to have ready, so a locked phone does not read storage at the boundary. */
+export function aheadIndexes(queue: QueueModel, count: number): number[] {
+  const indexes: number[] = []
+  let cursor = queue
+  for (let i = 0; i < count; i += 1) {
+    const next = peekAutoNext(cursor)
+    if (next == null) break
+    indexes.push(next)
+    cursor = { ...cursor, index: next }
+  }
+  return indexes
+}
+
 /**
  * The element is finished, or sitting on the last fraction of a second.
  * Some phones never fire `ended` for a blob URL, so the queue has to notice.

@@ -6,6 +6,7 @@ import { groupAlbums } from '../src/lib/group'
 import { parseMetadata } from '../src/lib/metadata'
 import {
   applyShuffle,
+  aheadIndexes,
   autoAdvance,
   moveQueueItem,
   trackStuckAtEnd,
@@ -109,6 +110,13 @@ describe('queue', () => {
 
   it('moves the playhead with the current song', () => {
     expect(moveQueueItem(['a', 'b', 'c'], 0, 0, 2)).toEqual({ ids: ['b', 'c', 'a'], index: 2 })
+  })
+
+  it('prefetches the following songs without reading storage at the boundary', () => {
+    const queue = { ids: ['a', 'b', 'c', 'd'], index: 0, shuffle: false, repeat: 'off' as const }
+    expect(aheadIndexes(queue, 2)).toEqual([1, 2])
+    expect(aheadIndexes({ ...queue, index: 3 }, 2)).toEqual([])
+    expect(aheadIndexes({ ...queue, index: 3, repeat: 'all' }, 2)).toEqual([0, 1])
   })
 
   it('notices a song that reached the end without an ended event', () => {
