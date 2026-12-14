@@ -13,7 +13,6 @@ import {
   skipNext,
   skipPrev,
 } from '../src/player/queue'
-import { parseSunoLink, readOEmbedPayload, sunoEmbedUrl } from '../src/sources/suno'
 import type { Track } from '../src/types'
 
 function textFrame(id: string, text: string): Buffer {
@@ -42,42 +41,6 @@ function atom(type: Buffer, payload: Buffer): Buffer {
   type.copy(header, 4)
   return Buffer.concat([header, payload])
 }
-
-describe('suno links', () => {
-  it('accepts song and embed urls and ignores extra query text', () => {
-    const parsed = parseSunoLink('https://www.suno.com/song/abcde12?utm=1')
-    expect(parsed).toEqual({
-      id: 'abcde12',
-      canonicalUrl: 'https://suno.com/song/abcde12',
-    })
-    expect(parseSunoLink('https://suno.com/embed/abcde12')?.id).toBe('abcde12')
-    expect(sunoEmbedUrl('abcde12')).toBe('https://suno.com/embed/abcde12')
-  })
-
-  it('rejects other hosts, schemes, and path tricks', () => {
-    expect(parseSunoLink('https://suno.com.evil/song/abcde12')).toBeNull()
-    expect(parseSunoLink('https://evil.example/song/abcde12')).toBeNull()
-    expect(parseSunoLink('javascript:alert(1)')).toBeNull()
-    expect(parseSunoLink('https://suno.com/song/../admin')).toBeNull()
-    expect(parseSunoLink('https://user:pass@suno.com/song/abcde12')).toBeNull()
-    expect(sunoEmbedUrl('../etc')).toBeNull()
-  })
-
-  it('reads title and art from oEmbed and ignores html', () => {
-    const meta = readOEmbedPayload({
-      title: 'Night Bus',
-      author_name: 'Chaos',
-      thumbnail_url: 'https://cdn.suno.ai/art.jpg',
-      html: '<iframe src="https://evil.example"></iframe>',
-    })
-    expect(meta).toEqual({
-      title: 'Night Bus',
-      author: 'Chaos',
-      artworkUrl: 'https://cdn.suno.ai/art.jpg',
-    })
-    expect(readOEmbedPayload({ thumbnail_url: 'javascript:alert(1)' })).toBeNull()
-  })
-})
 
 describe('queue', () => {
   const base = { ids: ['a', 'b', 'c'], index: 1, shuffle: false, repeat: 'off' as const }

@@ -25,7 +25,7 @@ export default defineConfig({
         name: 'Kitty Player',
         short_name: 'Kitty',
         description:
-          'A personal player for songs on your phone, plus Suno links in Suno’s own player.',
+          'A personal player for songs on your phone.',
         theme_color: '#110d18',
         background_color: '#110d18',
         display: 'standalone',

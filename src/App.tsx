@@ -10,10 +10,9 @@ import { isKittyNative, nativePlayback } from './native/playback'
 import { LaunchSplash, shouldShowSplash } from './ui/Splash'
 import { PlaylistsView } from './ui/PlaylistsView'
 import { QueueView } from './ui/QueueView'
-import { SunoView } from './ui/SunoView'
 import { Sheet } from './ui/bits'
 
-type Tab = 'library' | 'playlists' | 'suno' | 'queue'
+type Tab = 'library' | 'playlists' | 'queue'
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
@@ -149,7 +148,6 @@ function Shell() {
   const tabs = [
     ['library', 'Library'],
     ['playlists', 'Playlists'],
-    ['suno', 'Suno'],
     ['queue', 'Queue'],
   ] as const
   const tabIndex = Math.max(0, tabs.findIndex(([id]) => id === tab))
@@ -251,16 +249,10 @@ function Shell() {
         {!player.ready && <p className="hint">Waking up the basket…</p>}
         {player.ready && tab === 'library' && <LibraryView />}
         {player.ready && tab === 'playlists' && <PlaylistsView />}
-        {player.ready && tab === 'suno' && <SunoView />}
         {player.ready && tab === 'queue' && <QueueView />}
       </main>
 
       <footer className="dock">
-        {player.activeSunoId && tab !== 'suno' && (
-          <button type="button" className="suno-strip" onClick={() => setTab('suno')}>
-            Suno player is open. Local songs stay paused.
-          </button>
-        )}
         {player.currentTrack && (
           <div className="mini">
             <button type="button" className="mini-open" data-testid="mini-open" aria-label="Open now playing" onClick={openNow}>
@@ -325,7 +317,7 @@ function Shell() {
               <li>Turn off Pause app activity if unused.</li>
               <li>Leave Battery saver and Extreme power saver off while you listen. In recent apps, lock Kitty Player so a swipe doesn’t close it.</li>
             </ol>
-            <p>Lock-screen and Bluetooth buttons use the phone’s media controls. Local songs are lined up before the current one ends. Suno songs stay in Suno’s player and do not join that queue.</p>
+            <p>Lock-screen and Bluetooth buttons use the phone’s media controls. Local songs are lined up before the current one ends.</p>
             <button
               type="button"
               data-testid="viz-toggle"

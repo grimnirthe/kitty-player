@@ -11,17 +11,14 @@ import {
   cachedArtUrl,
   copyTrackArt,
   deletePlaylist,
-  deleteSuno,
   deleteTrackBundle,
   getArtBlob,
   initDb,
   isMemoryOnly,
   listPlaylists,
-  listSuno,
   listTracks,
   loadPlayable,
   putPlaylist,
-  putSuno,
   putTrackBundle,
   readPlayer,
   replaceAudioWithCopy,
@@ -55,8 +52,7 @@ import {
   type QueueModel,
   type RepeatMode,
 } from './queue'
-import { sunoSource } from '../sources/suno'
-import type { Playlist, SunoSong, Track } from '../types'
+import type { Playlist, Track } from '../types'
 
 export interface LocalIngestItem {
   file: File
@@ -70,7 +66,6 @@ interface PlayerContextValue {
   storageBytes: number | null
   tracks: Track[]
   playlists: Playlist[]
-  suno: SunoSong[]
   queue: QueueModel
   status: 'idle' | 'playing' | 'paused'
   currentTime: number
@@ -81,7 +76,6 @@ interface PlayerContextValue {
   visualizer: boolean
   importing: { current: number; total: number } | null
   toast: string | null
-  activeSunoId: string | null
   storageNote: string
   libraryBytes: number
   linkedCount: number
@@ -110,11 +104,6 @@ interface PlayerContextValue {
   addToPlaylist: (playlistId: string, trackIds: string[]) => Promise<void>
   removeFromPlaylist: (playlistId: string, index: number) => Promise<void>
   movePlaylistTrack: (playlistId: string, from: number, to: number) => Promise<void>
-  addSunoLink: (input: string) => Promise<string | null>
-  renameSuno: (id: string, title: string) => Promise<void>
-  removeSuno: (id: string) => Promise<void>
-  openSuno: (id: string) => void
-  closeSuno: () => void
   reimportFiles: (files: File[]) => Promise<void>
   setVisualizer: (on: boolean) => void
   sampleVisualizer: () => number[] | null
@@ -167,7 +156,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [storageBytes, setStorageBytes] = useState<number | null>(null)
   const [tracks, setTracks] = useState<Track[]>([])
   const [playlists, setPlaylists] = useState<Playlist[]>([])
-  const [suno, setSuno] = useState<SunoSong[]>([])
   const [queue, setQueue] = useState<QueueModel>(emptyQueue())
   const [status, setStatus] = useState<'idle' | 'playing' | 'paused'>('idle')
   const [currentTime, setCurrentTime] = useState(0)
@@ -178,13 +166,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [visualizer, setVisualizerOn] = useState(false)
   const [importing, setImporting] = useState<{ current: number; total: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
-  const [activeSunoId, setActiveSunoId] = useState<string | null>(null)
   const [artStamp, setArtStamp] = useState(0)
 
   const tracksRef = useRef(tracks)
   const queueRef = useRef(queue)
   const playlistsRef = useRef(playlists)
-  const sunoRef = useRef(suno)
   const statusRef = useRef(status)
   const volumeRef = useRef(volume)
   const snapshotRef = useRef<string[] | null>(null)
@@ -219,7 +205,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   tracksRef.current = tracks
   queueRef.current = queue
   playlistsRef.current = playlists
-  sunoRef.current = suno
   statusRef.current = status
   volumeRef.current = volume
 
@@ -599,10 +584,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     let cancel = false
     void (async () => {
       await initDb()
-      const [trackList, playlistList, sunoList, saved] = await Promise.all([
+      const [trackList, playlistList, saved] = await Promise.all([
         listTracks(),
         listPlaylists(),
-        listSuno(),
         readPlayer(),
       ])
       if (cancel) return
@@ -612,7 +596,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setTracks(filled)
       tracksRef.current = filled
       setPlaylists(playlistList.sort((a, b) => a.name.localeCompare(b.name)))
-      setSuno([...sunoList].sort((a, b) => b.addedAt - a.addedAt))
       const live = new Set(trackList.map((track) => track.id))
       if (saved) {
         const ids = saved.queueIds.filter((id) => live.has(id))
@@ -657,8 +640,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (isKittyNative()) return
-    if (!currentTrack || activeSunoId) {
-      if (!activeSunoId) publishSession(null, false)
+    if (!currentTrack) {
+      publishSession(null, false)
       document.title = 'Kitty Player'
       return
     }
@@ -673,11 +656,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       },
       status === 'playing',
     )
-  }, [currentTrack, status, activeSunoId, artStamp])
+  }, [currentTrack, status, artStamp])
 
   const playIds = async (ids: string[], startId: string) => {
     if (ids.length === 0) return
-    setActiveSunoId(null)
     let index = Math.max(0, ids.indexOf(startId))
     let nextIds = ids.slice()
     let snapshot = snapshotRef.current
@@ -1063,7 +1045,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       storageBytes,
       tracks,
       playlists,
-      suno,
       queue,
       status,
       currentTime,
@@ -1074,7 +1055,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       visualizer,
       importing,
       toast,
-      activeSunoId,
       storageNote: storageSentence(tracks, memoryOnly),
       libraryBytes: tracks.reduce((sum, track) => sum + (track.storage === 'copy' ? track.size : 0), 0),
       linkedCount: tracks.filter((track) => track.storage === 'handle').length,
@@ -1265,69 +1245,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       movePlaylistTrack: async (playlistId, from, to) => {
         const playlist = playlistsRef.current.find((item) => item.id === playlistId)
         if (!playlist) return
-        const next = { ...playlist, trackIds: moveItem(playlist.trackIds, from, to), updatedAt: Date.now() }
-        await putPlaylist(next)
-        setPlaylists((prev) => prev.map((item) => (item.id === playlistId ? next : item)))
-      },
-      addSunoLink: async (input) => {
-        const parsed = sunoSource.parseLink(input)
-        if (!parsed) return 'Paste a Suno song link, like https://suno.com/song/…'
-        const existing = sunoRef.current.find((song) => song.id === parsed.id)
-        if (existing) {
-          engineRef.current?.pause()
-          setStatus('paused')
-          setActiveSunoId(existing.id)
-          return null
+        const trackIds = moveItem(playlist.trackIds, from, to)
+        if (trackIds === playlist.trackIds || trackIds.every((id, index) => id === playlist.trackIds[index])) return
+        const next = { ...playlist, trackIds, updatedAt: Date.now() }
+        const previous = playlistsRef.current
+        const updated = previous.map((item) => (item.id === playlistId ? next : item))
+        playlistsRef.current = updated
+        setPlaylists(updated)
+        try {
+          await putPlaylist(next)
+        } catch {
+          playlistsRef.current = previous
+          setPlaylists(previous)
+          flash('Could not save that playlist.')
         }
-        const song: SunoSong = {
-          id: parsed.id,
-          canonicalUrl: parsed.canonicalUrl,
-          title: 'Suno song',
-          author: '',
-          artworkUrl: null,
-          titleIsFallback: true,
-          addedAt: Date.now(),
-        }
-        await putSuno(song)
-        setSuno((prev) => [song, ...prev])
-        const meta = await sunoSource.lookup(parsed.id)
-        if (meta) {
-          const named: SunoSong = {
-            ...song,
-            title: meta.title || song.title,
-            author: meta.author || '',
-            artworkUrl: meta.artworkUrl ?? null,
-            titleIsFallback: !meta.title,
-          }
-          await putSuno(named)
-          setSuno((prev) => prev.map((item) => (item.id === named.id ? named : item)))
-        }
-        return null
       },
-      renameSuno: async (id, title) => {
-        const song = sunoRef.current.find((item) => item.id === id)
-        const trimmed = title.trim()
-        if (!song || !trimmed) return
-        const next = { ...song, title: trimmed.slice(0, 180), titleIsFallback: false }
-        await putSuno(next)
-        setSuno((prev) => prev.map((item) => (item.id === id ? next : item)))
-      },
-      removeSuno: async (id) => {
-        await deleteSuno(id)
-        setSuno((prev) => prev.filter((item) => item.id !== id))
-        setActiveSunoId((current) => (current === id ? null : current))
-      },
-      openSuno: (id) => {
-        engineRef.current?.pause()
-        if (isKittyNative()) {
-          holdRef.current = true
-          void nativePlayback.pause()
-        }
-        setStatus('paused')
-        statusRef.current = 'paused'
-        setActiveSunoId(id)
-      },
-      closeSuno: () => setActiveSunoId(null),
       reimportFiles,
       setVisualizer: (on: boolean) => {
         vizRef.current = on
@@ -1363,7 +1295,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     storageBytes,
     tracks,
     playlists,
-    suno,
     queue,
     status,
     currentTime,
@@ -1374,7 +1305,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     visualizer,
     importing,
     toast,
-    activeSunoId,
   ])
 
   return (

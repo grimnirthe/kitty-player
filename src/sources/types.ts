@@ -6,9 +6,8 @@
  * Embed sources open that service's own player. They never enter the queue.
  *
  * AethrMusik is not connected. When its owner agrees, implement EmbedSource
- * or GaplessSource and register it in `registry.ts`. Give an embed source its
- * own screen (see Suno). Do not scrape audio and do not pretend a link is a
- * local file.
+ * or GaplessSource and register it in `registry.ts`. Do not scrape audio and
+ * do not pretend a link is a local file.
  */
 
 export type SourcePlayback = 'gapless' | 'embed'
