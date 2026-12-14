@@ -1,6 +1,6 @@
 # Kitty Player
 
-A personal music player for a phone. Songs you add stay on the device. There is no Kitty Player account.
+A personal music PAW for a phone. Songs you add stay on the device. There is no Kitty Player account.
 
 ## Android app
 
