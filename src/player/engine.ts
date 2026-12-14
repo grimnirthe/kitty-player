@@ -7,13 +7,14 @@ export interface EngineHandlers {
   onStall: () => void
 }
 
-const HAVE_FUTURE_DATA = 3
-
 /**
- * Two audio elements. The standby one loads the next song while the active
- * one plays, then play() is called on it inside the ended event so Chrome
- * treats it as the same playback gesture. That is what keeps the queue from
- * stalling between tracks, including with the screen off.
+ * One element owns the playback session. The next song has to call play()
+ * on that same element, synchronously, from the `ended` handler. Starting a
+ * second element, or waiting on a storage read first, loses Android's
+ * permission to keep playing — screen on or off.
+ *
+ * The standby element is only for the optional visualizer hook. It is not
+ * used to start the next song.
  */
 export class PlaybackEngine {
   private active: HTMLAudioElement
@@ -23,6 +24,8 @@ export class PlaybackEngine {
   private primedId: string | null = null
   private primedUrl: string | null = null
   private disposed = false
+  private ignoreTransport = false
+  private starting = false
   private audioCtx: AudioContext | null = null
   private analyser: AnalyserNode | null = null
   private vizSources: MediaElementAudioSourceNode[] = []
@@ -60,62 +63,69 @@ export class PlaybackEngine {
       this.handlers.onPlaying()
     })
     el.addEventListener('pause', () => {
-      if (el !== this.active || el.ended) return
+      if (this.ignoreTransport || el !== this.active || el.ended) return
       this.handlers.onPaused()
     })
     el.addEventListener('error', () => {
-      if (el !== this.active || !el.getAttribute('src')) return
+      if (this.ignoreTransport || el !== this.active || !el.getAttribute('src')) return
       this.handlers.onError()
     })
   }
 
-  async playUrl(url: string): Promise<void> {
-    if (this.disposed) return
-    if (this.currentUrl === url && this.active.src && !this.active.error) {
-      this.active.currentTime = 0
-    } else {
-      this.currentUrl = url
-      this.active.src = url
-    }
-    this.active.volume = this.volume
-    await this.active.play()
+  isPlaying(): boolean {
+    return !this.disposed && !this.active.paused && !this.active.ended && this.active.src.length > 0
   }
 
+  /** play() has been called and has not settled yet. */
+  isStarting(): boolean {
+    return this.starting
+  }
+
+  /**
+   * Point the live element at `url` and call play() before returning.
+   * Callers inside `ended` must not await anything before this.
+   */
+  playUrl(url: string): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    this.ignoreTransport = true
+    this.starting = true
+    const same = this.currentUrl === url && !!this.active.getAttribute('src') && !this.active.error
+    this.currentUrl = url
+    if (!same) this.active.src = url
+    this.active.volume = this.volume
+    const release = () => {
+      this.starting = false
+      window.setTimeout(() => {
+        this.ignoreTransport = false
+      }, 800)
+    }
+    const pending = this.active.play()
+    void pending.then(release, release)
+    return pending
+  }
+
+  /** Remember the next object URL. Do not open it on a second element. */
   prime(id: string | null, url?: string): void {
-    if (!id || !url) {
-      this.primedId = null
-      this.primedUrl = null
+    this.primedId = id && url ? id : null
+    this.primedUrl = id && url ? url : null
+    if (this.standby.getAttribute('src')) {
       this.standby.pause()
       this.standby.removeAttribute('src')
       this.standby.load()
-      return
+      this.standby.volume = 0
     }
-    if (this.primedId === id && this.primedUrl === url) return
-    this.primedId = id
-    this.primedUrl = url
-    this.standby.volume = 0
-    this.standby.src = url
-    this.standby.load()
   }
 
-  /** Start the preloaded element immediately. Call from the ended handler. */
+  /**
+   * Start a prefetched song on the element that is already playing.
+   * Ready-state is ignored: a blob URL often stays unbuffered until play().
+   */
   takePrimed(id: string): boolean {
     if (this.primedId !== id || !this.primedUrl) return false
-    if (this.standby.readyState < HAVE_FUTURE_DATA) return false
-    const next = this.standby
-    const prev = this.active
-    this.active = next
-    this.standby = prev
-    this.currentUrl = this.primedUrl
+    const url = this.primedUrl
     this.primedId = null
     this.primedUrl = null
-    next.volume = this.volume
-    const pending = next.play()
-    prev.pause()
-    prev.removeAttribute('src')
-    prev.load()
-    prev.volume = 0
-    pending.catch(() => this.handlers.onStall())
+    void this.playUrl(url).catch(() => this.handlers.onStall())
     return true
   }
 
@@ -124,8 +134,17 @@ export class PlaybackEngine {
   }
 
   async resume(): Promise<void> {
+    this.ignoreTransport = true
+    this.starting = true
     this.active.volume = this.volume
-    await this.active.play()
+    try {
+      await this.active.play()
+    } finally {
+      this.starting = false
+      window.setTimeout(() => {
+        this.ignoreTransport = false
+      }, 800)
+    }
   }
 
   seek(seconds: number): void {
