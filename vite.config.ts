@@ -2,7 +2,11 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const rawBase = process.env.KITTY_BASE?.trim() || '/'
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
+
 export default defineConfig({
+  base,
   plugins: [
     react(),
     VitePWA({
@@ -16,8 +20,9 @@ export default defineConfig({
         theme_color: '#110d18',
         background_color: '#110d18',
         display: 'standalone',
-        start_url: '/',
-        scope: '/',
+        id: base,
+        start_url: `${base}index.html`,
+        scope: base,
         lang: 'en',
         categories: ['music', 'entertainment'],
         icons: [
@@ -34,7 +39,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,webp,mp4,woff2,ico,webmanifest}'],
         navigateFallback: 'index.html',
         // Song bytes live in IndexedDB as blob URLs. Don't intercept them.
-        navigateFallbackDenylist: [/^\/assets\//],
+        navigateFallbackDenylist: [/\/assets\//],
         runtimeCaching: [],
       },
       devOptions: { enabled: false },

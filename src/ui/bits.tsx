@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { assetUrl } from '../lib/assetUrl'
 import { usePlayer } from '../player/PlayerContext'
 import type { Track } from '../types'
 
 export function CatMark({ className = '' }: { className?: string }) {
-  return <img className={`mark ${className}`} src="/kitty-face.png" alt="" />
+  return <img className={`mark ${className}`} src={assetUrl('kitty-face.png')} alt="" />
 }
 
 export function PawIcon() {

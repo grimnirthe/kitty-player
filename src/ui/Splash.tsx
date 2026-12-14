@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { assetUrl } from '../lib/assetUrl'
 
 let splashConsumed = false
 
@@ -64,10 +65,10 @@ export function LaunchSplash({ onDone }: { onDone: () => void }) {
     >
       <video
         ref={videoRef}
-        poster="/splash/aurora.webp"
+        poster={assetUrl('splash/aurora.webp')}
         playsInline
         preload="auto"
-        src="/splash/aurora.mp4"
+        src={assetUrl('splash/aurora.mp4')}
       />
     </button>
   )
