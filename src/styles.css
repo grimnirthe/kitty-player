@@ -81,7 +81,7 @@ html[data-skin='hyperpop'] {
   --now-bg: #fff0f8;
   --sheet-bg: #fff7fc;
   --placeholder-bg: #ffd0ef;
-  --mark-filter: hue-rotate(-18deg) saturate(1.5) drop-shadow(0 0 8px rgba(255, 79, 163, 0.45));
+  --mark-filter: hue-rotate(58deg) saturate(1.55) drop-shadow(0 0 8px rgba(255, 79, 163, 0.5));
   color-scheme: light;
 }
 html[data-skin='metal'] {
