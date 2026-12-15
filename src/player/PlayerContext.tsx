@@ -644,10 +644,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (isKittyNative()) return
     if (!currentTrack) {
       publishSession(null, false)
-      document.title = 'Kitty Player'
+      document.title = 'PAW Player'
       return
     }
-    document.title = `${currentTrack.title} — Kitty Player`
+    document.title = `${currentTrack.title} — PAW Player`
     publishSession(
       {
         title: currentTrack.title,

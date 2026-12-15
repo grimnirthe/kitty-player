@@ -45,7 +45,7 @@ export function publishSession(info: SessionTrack | null, playing: boolean): voi
   session.metadata = new MediaMetadata({
     title: info.title,
     artist: info.artist || 'Unknown artist',
-    album: info.album || 'Kitty Player',
+    album: info.album || 'PAW Player',
     artwork: artworkList(info),
   })
 }

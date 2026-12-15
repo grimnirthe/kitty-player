@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Kitty Player</string>
-    <string name="title_activity_main">Kitty Player</string>
+    <string name="app_name">PAW Player</string>
+    <string name="title_activity_main">PAW Player</string>
     <string name="package_name">ai.violetechoes.kittyplayer</string>
     <string name="custom_url_scheme">ai.violetechoes.kittyplayer</string>
     <string name="playback_channel">Playback</string>

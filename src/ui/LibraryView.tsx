@@ -534,7 +534,7 @@ export function LibraryView() {
               </button>
               <p className="hint">
                 {menu.storage === 'copy'
-                  ? 'This one is saved in Kitty Player.'
+                  ? 'This one is saved in PAW Player.'
                   : 'This one is still linked. Re-import it into app storage.'}{' '}
                 {displayArtist(menu)} · {displayAlbum(menu)}
               </p>

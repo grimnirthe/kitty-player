@@ -149,7 +149,7 @@ function Shell() {
           <CatMark className="logo" />
           <div>
             <p className="eyebrow">chaos kitty</p>
-            <h1>Kitty Player</h1>
+            <h1>PAW Player</h1>
           </div>
         </div>
       </header>
@@ -157,7 +157,7 @@ function Shell() {
       {player.linkedCount > 0 && (
         <div className="banner" data-testid="reimport-banner">
           <p>
-            {player.linkedCount} songs are linked to files, so Chrome asks for each one. Re-import them into Kitty
+            {player.linkedCount} songs are linked to files, so Chrome asks for each one. Re-import them into PAW
             Player. Playlists stay as they are.
           </p>
           <button
@@ -195,7 +195,7 @@ function Shell() {
       )}
       {showInstall && (
         <div className="banner">
-          <p>Add Kitty Player to your home screen so it keeps playing with the screen off. In Chrome: menu, then Install app.</p>
+          <p>Add PAW Player to your home screen so it keeps playing with the screen off. In Chrome: menu, then Install app.</p>
           <div className="add-row">
             {installEvent && (
               <button

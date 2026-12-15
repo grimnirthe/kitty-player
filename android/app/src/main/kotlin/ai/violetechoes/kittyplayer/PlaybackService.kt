@@ -184,7 +184,7 @@ class PlaybackService : MediaSessionService() {
     private fun promoteForeground(reason: String) {
         ensureChannel()
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Kitty Player")
+            .setContentTitle("PAW Player")
             .setContentText("Playing")
             .setSmallIcon(R.drawable.ic_stat_kitty)
             .setOngoing(true)

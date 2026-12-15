@@ -22,8 +22,8 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['favicon.png', 'apple-touch-icon.png', 'icon-face-192.png', 'icon-face-512.png', 'splash/aurora.webp', 'splash/aurora.mp4'],
       manifest: {
-        name: 'Kitty Player',
-        short_name: 'Kitty',
+        name: 'PAW Player',
+        short_name: 'PAW Player',
         description:
           'A personal player for songs on your phone.',
         theme_color: '#110d18',
