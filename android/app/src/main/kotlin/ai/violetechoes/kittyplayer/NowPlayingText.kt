@@ -7,6 +7,6 @@ object NowPlayingText {
         if (named.isNotEmpty()) return named
         val leaf = fileName.trim().substringAfterLast('/').substringAfterLast(':').trim()
         val stem = if ('.' in leaf) leaf.substringBeforeLast('.') else leaf
-        return stem.ifBlank { "Kitty Player" }
+        return stem.ifBlank { "PAW Player" }
     }
 }

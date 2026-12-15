@@ -80,6 +80,6 @@ class SessionAccessTest {
         assertEquals("Night Drive", NowPlayingText.title("Night Drive", "ignored.mp3"))
         assertEquals("night-drive", NowPlayingText.title("  ", "Music/night-drive.mp3"))
         assertEquals("song", NowPlayingText.title("", "primary:Music/song.flac"))
-        assertEquals("Kitty Player", NowPlayingText.title("", ""))
+        assertEquals("PAW Player", NowPlayingText.title("", ""))
     }
 }

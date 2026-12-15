@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
   appId: 'ai.violetechoes.kittyplayer',
-  appName: 'Kitty Player',
+  appName: 'PAW Player',
   webDir: 'dist',
   android: {
     backgroundColor: '#110d18',
