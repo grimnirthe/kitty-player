@@ -313,9 +313,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       items.push({
         id: track.id,
         uri: track.nativeUri,
-        title: track.title,
+        title: track.title.trim() || titleFromFileName(track.fileName).title,
         artist: track.artist,
         album: track.album,
+        fileName: track.fileName,
+        durationMs: track.duration && track.duration > 0 ? Math.round(track.duration * 1000) : 0,
         artworkPath: track.artworkPath,
       })
     }

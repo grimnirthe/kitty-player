@@ -3,6 +3,7 @@ package ai.violetechoes.kittyplayer
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -17,6 +18,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -35,7 +37,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onCreate() {
+        val provider = DefaultMediaNotificationProvider.Builder(this)
+            .setNotificationId(NOTIFICATION_ID)
+            .setChannelId(CHANNEL_ID)
+            .setChannelName(R.string.playback_channel)
+            .build()
+        provider.setSmallIcon(R.drawable.ic_stat_kitty)
+        setMediaNotificationProvider(provider)
         super.onCreate()
+        ensureChannel()
         promoteForeground("onCreate")
         val appContext = applicationContext
         val dataSourceFactory = DataSource.Factory { SafDataSource(appContext.contentResolver) }
@@ -59,15 +69,23 @@ class PlaybackService : MediaSessionService() {
                 )
                 Log.i("KittyPlayer", "isPlaying=$isPlaying state=${player.playbackState} pos=${player.currentPosition}")
                 KittyPlayer.emit()
+                refreshCard("isPlaying")
             }
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                Log.i("KittyPlayer", "item=${mediaItem?.mediaId} reason=$reason")
+                val meta = mediaItem?.mediaMetadata
+                Log.i("KittyPlayer", "item=${mediaItem?.mediaId} reason=$reason title=${meta?.title}")
+                DebugLog.log(
+                    applicationContext,
+                    "track ${mediaItem?.mediaId} title=${meta?.title} artist=${meta?.artist}",
+                )
                 KittyPlayer.emit()
+                refreshCard("track")
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 KittyPlayer.emit()
+                if (playbackState == Player.STATE_READY) refreshCard("ready")
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -79,19 +97,23 @@ class PlaybackService : MediaSessionService() {
                 KittyPlayer.emit()
             }
         })
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val session = MediaSession.Builder(this, player)
+            .setSessionActivity(openApp)
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo,
                 ): MediaSession.ConnectionResult {
-                    val platform = session.isMediaNotificationController(controller) ||
-                        session.isAutomotiveController(controller) ||
-                        session.isAutoCompanionController(controller)
-                    return if (SessionAccess.allow(controller.packageName, packageName, controller.isTrusted, platform)) {
+                    return if (accepted(session, controller)) {
                         MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
                     } else {
-                        DebugLog.log(applicationContext, "rejected media controller ${controller.packageName}")
+                        DebugLog.log(applicationContext, "rejected media controller ${controller.packageName} uid=${controller.uid}")
                         MediaSession.ConnectionResult.reject()
                     }
                 }
@@ -99,24 +121,37 @@ class PlaybackService : MediaSessionService() {
             .build()
         mediaSession = session
         KittyPlayer.attached(player, session)
+        addSession(session)
         KittyPlayer.main.post(tick)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         val session = mediaSession ?: return null
-        val platform = session.isMediaNotificationController(controllerInfo) ||
-            session.isAutomotiveController(controllerInfo) ||
-            session.isAutoCompanionController(controllerInfo)
-        if (!SessionAccess.allow(controllerInfo.packageName, packageName, controllerInfo.isTrusted, platform)) {
-            DebugLog.log(applicationContext, "rejected media session ${controllerInfo.packageName}")
+        if (!accepted(session, controllerInfo)) {
+            DebugLog.log(applicationContext, "rejected media session ${controllerInfo.packageName} uid=${controllerInfo.uid}")
             return null
         }
         return session
     }
 
+    private fun accepted(session: MediaSession, controller: MediaSession.ControllerInfo): Boolean {
+        val platform = session.isMediaNotificationController(controller) ||
+            session.isAutomotiveController(controller) ||
+            session.isAutoCompanionController(controller)
+        return SessionAccess.allow(
+            controller.packageName,
+            packageName,
+            controller.uid,
+            controller.isTrusted,
+            platform,
+        )
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        promoteForeground("onStartCommand")
-        return super.onStartCommand(intent, flags, startId)
+        if (mediaSession == null) promoteForeground("onStartCommand")
+        val result = super.onStartCommand(intent, flags, startId)
+        refreshCard("onStartCommand")
+        return result
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -127,26 +162,40 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun promoteForeground(reason: String) {
+    private fun refreshCard(reason: String) {
+        val session = mediaSession ?: return
+        val player = session.player
+        if (player.mediaItemCount == 0 || player.playbackState == Player.STATE_IDLE) return
+        val stayForeground = player.playbackState != Player.STATE_ENDED
+        DebugLog.log(applicationContext, "media card $reason title=${player.mediaMetadata.title}")
+        onUpdateNotification(session, stayForeground)
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
         val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel("kitty_playback", "Playback", NotificationManager.IMPORTANCE_LOW)
-            channel.setSound(null, null)
-            manager.createNotificationChannel(channel)
-        }
-        val notification = NotificationCompat.Builder(this, "kitty_playback")
+        val channel = NotificationChannel(CHANNEL_ID, getString(R.string.playback_channel), NotificationManager.IMPORTANCE_DEFAULT)
+        channel.setSound(null, null)
+        channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        channel.setShowBadge(false)
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun promoteForeground(reason: String) {
+        ensureChannel()
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Kitty Player")
             .setContentText("Playing")
             .setSmallIcon(R.drawable.ic_stat_kitty)
             .setOngoing(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else {
-                startForeground(41, notification)
+                startForeground(NOTIFICATION_ID, notification)
             }
             DebugLog.log(applicationContext, "startForeground ok from $reason")
         } catch (error: Exception) {
@@ -165,5 +214,10 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         super.onDestroy()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "kitty_playback_media"
+        const val NOTIFICATION_ID = 41
     }
 }

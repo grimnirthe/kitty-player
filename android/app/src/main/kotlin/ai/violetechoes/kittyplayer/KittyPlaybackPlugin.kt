@@ -101,12 +101,24 @@ class KittyPlaybackPlugin : Plugin() {
 
     @PluginMethod
     fun setQueue(call: PluginCall) {
-        if (android.os.Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+        if (needsNotificationPrompt()) {
             pendingQueue = call
+            context.getSharedPreferences("kitty-player", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("notificationsAsked", true)
+                .apply()
             requestPermissionForAlias("notifications", call, "notificationsDone")
             return
         }
         applyQueue(call)
+    }
+
+    private fun needsNotificationPrompt(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 33) return false
+        if (getPermissionState("notifications") == PermissionState.GRANTED) return false
+        val asked = context.getSharedPreferences("kitty-player", android.content.Context.MODE_PRIVATE)
+            .getBoolean("notificationsAsked", false)
+        return !asked
     }
 
     @PermissionCallback
@@ -128,10 +140,13 @@ class KittyPlaybackPlugin : Plugin() {
             if (row !is JSONObject) continue
             val uri = row.optString("uri")
             if (uri.isEmpty()) continue
+            val fileName = row.optString("fileName").ifBlank { uri.substringAfterLast('/') }
             val meta = MediaMetadata.Builder()
-                .setTitle(row.optString("title"))
+                .setTitle(NowPlayingText.title(row.optString("title"), fileName))
                 .setArtist(row.optString("artist"))
                 .setAlbumTitle(row.optString("album"))
+            val durationMs = row.optLong("durationMs", 0L)
+            if (durationMs > 0) meta.setDurationMs(durationMs)
             val artPath = row.optString("artworkPath")
             if (artPath.isNotEmpty()) {
                 val file = File(artPath)
