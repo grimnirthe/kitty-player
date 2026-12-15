@@ -6,6 +6,8 @@ export interface Track {
   albumArtist: string
   trackNo: number | null
   year: string
+  /** Display-only genre tag. The audio file is never rewritten. */
+  genre?: string
   duration: number | null
   fileName: string
   mime: string

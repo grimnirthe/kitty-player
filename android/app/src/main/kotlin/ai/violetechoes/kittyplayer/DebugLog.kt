@@ -8,6 +8,8 @@ import java.io.StringWriter
 
 object DebugLog {
     private const val NAME = "kitty-debug.log"
+    private const val MAX_BYTES = 256 * 1024
+    private const val KEEP_BYTES = 192 * 1024
     private val memory = ArrayDeque<String>()
 
     fun file(context: Context): File = File(context.filesDir, NAME)
@@ -21,10 +23,20 @@ object DebugLog {
         }
         if (context == null) return
         try {
-            file(context).appendText(line + "\n")
+            appendNewest(file(context), line)
         } catch (error: Exception) {
             Log.e("KittyPlayer", "could not write debug log", error)
         }
+    }
+
+    private fun appendNewest(saved: File, line: String) {
+        saved.appendText(line + "\n")
+        if (saved.length() <= MAX_BYTES) return
+        val bytes = saved.readBytes()
+        var start = (bytes.size - KEEP_BYTES).coerceAtLeast(0)
+        while (start < bytes.size && bytes[start] != '\n'.code.toByte()) start += 1
+        if (start < bytes.size) start += 1
+        saved.writeBytes(bytes.copyOfRange(start.coerceAtMost(bytes.size), bytes.size))
     }
 
     fun crash(context: Context?, thread: Thread, error: Throwable) {

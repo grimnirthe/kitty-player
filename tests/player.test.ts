@@ -13,6 +13,7 @@ import {
   skipNext,
   skipPrev,
 } from '../src/player/queue'
+import { skinFromGenre } from '../src/skins'
 import type { Track } from '../src/types'
 
 function textFrame(id: string, text: string): Buffer {
@@ -41,6 +42,20 @@ function atom(type: Buffer, payload: Buffer): Buffer {
   type.copy(header, 4)
   return Buffer.concat([header, payload])
 }
+
+describe('skins', () => {
+  it('maps genre words to the nearest preset and ignores unknown tags', () => {
+    expect(skinFromGenre('Phonk')).toBe('phonk')
+    expect(skinFromGenre('retrowave / outrun')).toBe('synthwave')
+    expect(skinFromGenre('Hyperpop')).toBe('hyperpop')
+    expect(skinFromGenre('Dance Pop')).toBe('hyperpop')
+    expect(skinFromGenre('Black Metal')).toBe('metal')
+    expect(skinFromGenre('lo-fi chill')).toBe('lofi')
+    expect(skinFromGenre('EDM')).toBe('glitch')
+    expect(skinFromGenre('')).toBeNull()
+    expect(skinFromGenre('Jazz')).toBeNull()
+  })
+})
 
 describe('queue', () => {
   const base = { ids: ['a', 'b', 'c'], index: 1, shuffle: false, repeat: 'off' as const }

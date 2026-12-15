@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatBytes } from './lib/format'
 import { filesFromInput } from './lib/pickers'
 import { PlayerProvider, usePlayer } from './player/PlayerContext'
+import { SkinTheme } from './ui/SkinPicker'
 import { listenForAppUpdate } from './pwa'
 import { CatMark } from './ui/bits'
 import { LibraryView } from './ui/LibraryView'
@@ -25,7 +26,9 @@ function isStandalone(): boolean {
 export function App() {
   return (
     <PlayerProvider>
-      <Shell />
+      <SkinTheme>
+        <Shell />
+      </SkinTheme>
     </PlayerProvider>
   )
 }

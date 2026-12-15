@@ -314,6 +314,7 @@ class KittyPlaybackPlugin : Plugin() {
             row.put("title", "")
             row.put("artist", "")
             row.put("album", "")
+            row.put("genre", "")
             row.put("durationMs", 0)
             row.put("artworkPath", "")
             val retriever = MediaMetadataRetriever()
@@ -322,6 +323,7 @@ class KittyPlaybackPlugin : Plugin() {
                 row.put("title", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: "")
                 row.put("artist", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "")
                 row.put("album", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: "")
+                row.put("genre", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE) ?: "")
                 val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                 row.put("durationMs", duration)
                 val picture = retriever.embeddedPicture

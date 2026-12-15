@@ -79,13 +79,40 @@ class PlaybackService : MediaSessionService() {
                 KittyPlayer.emit()
             }
         })
-        val session = MediaSession.Builder(this, player).build()
+        val session = MediaSession.Builder(this, player)
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                ): MediaSession.ConnectionResult {
+                    val platform = session.isMediaNotificationController(controller) ||
+                        session.isAutomotiveController(controller) ||
+                        session.isAutoCompanionController(controller)
+                    return if (SessionAccess.allow(controller.packageName, packageName, controller.isTrusted, platform)) {
+                        MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+                    } else {
+                        DebugLog.log(applicationContext, "rejected media controller ${controller.packageName}")
+                        MediaSession.ConnectionResult.reject()
+                    }
+                }
+            })
+            .build()
         mediaSession = session
         KittyPlayer.attached(player, session)
         KittyPlayer.main.post(tick)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        val session = mediaSession ?: return null
+        val platform = session.isMediaNotificationController(controllerInfo) ||
+            session.isAutomotiveController(controllerInfo) ||
+            session.isAutoCompanionController(controllerInfo)
+        if (!SessionAccess.allow(controllerInfo.packageName, packageName, controllerInfo.isTrusted, platform)) {
+            DebugLog.log(applicationContext, "rejected media session ${controllerInfo.packageName}")
+            return null
+        }
+        return session
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         promoteForeground("onStartCommand")
