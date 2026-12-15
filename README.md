@@ -48,7 +48,7 @@ Playlists, the queue, shuffle, and repeat are saved on the phone. Drag a song’
 
 ### Privacy
 
-The catalog stays in this browser. Sign-in, if you see one, is only Cursor’s gate on the private link.
+The catalog stays in this browser. Nothing is uploaded. The public copy is at https://violetechoes.ai/player/.
 
 ## Develop
 
@@ -61,4 +61,4 @@ npm run build
 
 The Gradle wrapper jar is not stored in the repo. The Android release workflow downloads the official Gradle 8.11.1 wrapper and checks its checksum before it builds.
 
-Playback goes through a small source adapter in `src/sources`. Local files are the adapter in use. AethrMusik is not connected. Add it later as another adapter once its owner says yes.
+Playback goes through a small source adapter in `src/sources`. Local files are the adapter in use. AethrMusik support planned.
