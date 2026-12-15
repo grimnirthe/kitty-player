@@ -4,4 +4,5 @@
     <string name="title_activity_main">Kitty Player</string>
     <string name="package_name">ai.violetechoes.kittyplayer</string>
     <string name="custom_url_scheme">ai.violetechoes.kittyplayer</string>
+    <string name="playback_channel">Playback</string>
 </resources>

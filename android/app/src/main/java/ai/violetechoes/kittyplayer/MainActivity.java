@@ -1,8 +1,13 @@
 package ai.violetechoes.kittyplayer;
 
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -24,6 +29,18 @@ public class MainActivity extends BridgeActivity {
             }
         });
         DebugLog.INSTANCE.log(this, "activity onCreate");
+        askNotificationOnce();
+    }
+
+    private void askNotificationOnce() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        android.content.SharedPreferences prefs = getSharedPreferences("kitty-player", MODE_PRIVATE);
+        if (prefs.getBoolean("notificationsAsked", false)) return;
+        prefs.edit().putBoolean("notificationsAsked", true).apply();
+        ActivityCompat.requestPermissions(this, new String[] {Manifest.permission.POST_NOTIFICATIONS}, 41);
     }
 
     @Override

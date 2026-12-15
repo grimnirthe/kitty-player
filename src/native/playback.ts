@@ -18,6 +18,8 @@ export interface NativeQueueTrack {
   title: string
   artist: string
   album: string
+  fileName?: string
+  durationMs?: number
   artworkPath?: string
 }
 
