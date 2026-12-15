@@ -95,6 +95,7 @@ export function LaunchSplash({ onDone }: { onDone: () => void }) {
         ref={videoRef}
         poster={assetUrl('splash/aurora.webp')}
         playsInline
+        loop
         preload="auto"
         src={assetUrl('splash/aurora.mp4')}
       />
