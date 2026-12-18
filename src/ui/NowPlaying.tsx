@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { formatTime } from '../lib/format'
 import { displayAlbum, displayArtist } from '../lib/group'
 import { usePlayer } from '../player/PlayerContext'
-import { localSource } from '../sources/local'
 import { Cover, PawIcon } from './bits'
 
 function PointyEars() {
@@ -230,7 +229,6 @@ export function NowPlaying({ onClose }: { onClose: () => void }) {
         />
       </label>
       {player.needsTap && <p className="hint">Tap play to keep going. The phone paused the handoff.</p>}
-      <p className="hint">{localSource.notice}</p>
     </div>
   )
 }
