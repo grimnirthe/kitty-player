@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { displayArtist } from '../lib/group'
+import { albumsFromLibrary, folderFromRelativePath, groupByFolder, sortPlaylistTracks } from '../lib/playlistFolders'
+import { isKittyNative, nativePlayback, type NativeFile } from '../native/playback'
 import { usePlayer } from '../player/PlayerContext'
+import type { Track } from '../types'
 import { Cover } from './bits'
 import { reorderRows, RowControls, useReorderDrag } from './rowControls'
+
+type FolderGroup = { name: string; nativeFiles: NativeFile[]; trackIds: string[] }
 
 function screenFromHistory(): { id: string | null; adding: boolean } {
   const state = history.state as { kittyPlaylist?: unknown; kittyPicker?: unknown } | null
@@ -19,6 +24,13 @@ export function PlaylistsView() {
   const initial = screenFromHistory()
   const [openId, setOpenId] = useState<string | null>(initial.id)
   const [adding, setAdding] = useState(initial.adding)
+  const [folderGroups, setFolderGroups] = useState<FolderGroup[] | null>(null)
+  const [pickerKind, setPickerKind] = useState<'folder' | 'album'>('folder')
+  const [note, setNote] = useState('')
+  const [folderOn, setFolderOn] = useState<Record<string, boolean>>({})
+  const [folderTarget, setFolderTarget] = useState<string | null>(null)
+  const [existingId, setExistingId] = useState('')
+  const folderInput = useRef<HTMLInputElement>(null)
   const playlist = player.playlists.find((item) => item.id === openId) ?? null
   const byId = new Map(player.tracks.map((track) => [track.id, track]))
   const { listRef, drag, gripProps } = useReorderDrag()
@@ -60,6 +72,140 @@ export function PlaylistsView() {
     setAdding(true)
   }
 
+  const showFolders = (groups: FolderGroup[], targetId: string | null, kind: 'folder' | 'album') => {
+    if (!groups.length) return
+    const on: Record<string, boolean> = {}
+    for (const group of groups) on[group.name] = true
+    setFolderOn(on)
+    setFolderTarget(targetId)
+    setExistingId(targetId ?? player.playlists[0]?.id ?? '')
+    setPickerKind(kind)
+    setFolderGroups(groups)
+  }
+
+  const openAlbums = (targetId: string | null) => {
+    const groups = albumsFromLibrary(player.tracks).map((group) => ({
+      name: group.name,
+      nativeFiles: [],
+      trackIds: group.trackIds,
+    }))
+    if (!groups.length) {
+      setNote('No album tags in the library yet.')
+      return
+    }
+    setNote('')
+    showFolders(groups, targetId, 'album')
+  }
+
+  const pickFolders = async (targetId: string | null) => {
+    if (isKittyNative()) {
+      const picked = await nativePlayback.pickAlbumFolders()
+      if (picked.cancelled || !picked.tracks?.length) return
+      setNote('')
+      showFolders(
+        groupByFolder(picked.tracks).map((group) => ({ name: group.name, nativeFiles: group.tracks, trackIds: [] })),
+        targetId,
+        'folder',
+      )
+      return
+    }
+    setFolderTarget(targetId)
+    folderInput.current?.click()
+  }
+
+  const onWebFolders = (list: FileList | null) => {
+    const files = list ? Array.from(list) : []
+    if (folderInput.current) folderInput.current.value = ''
+    if (!files.length) return
+    const buckets = new Map<string, File[]>()
+    for (const file of files) {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
+      const folder = folderFromRelativePath(rel)
+      const rows = buckets.get(folder) ?? []
+      rows.push(file)
+      buckets.set(folder, rows)
+    }
+    const groups: FolderGroup[] = []
+    let skipped = 0
+    for (const [folder, rows] of buckets) {
+      const ids: string[] = []
+      for (const file of rows) {
+        const hits = player.tracks.filter((track) => track.fileName.toLowerCase() === file.name.toLowerCase())
+        if (hits.length === 1) ids.push(hits[0].id)
+        else skipped += 1
+      }
+      if (ids.length) {
+        const ordered = sortPlaylistTracks(
+          ids
+            .map((id) => player.tracks.find((track) => track.id === id))
+            .filter((track): track is Track => Boolean(track)),
+        ).map((track) => track.id)
+        groups.push({ name: folder, nativeFiles: [], trackIds: ordered })
+      }
+    }
+    if (!groups.length) {
+      setNote(skipped ? 'Those files are not in the library yet.' : 'No songs in that folder.')
+      return
+    }
+    setNote(skipped ? `${skipped} files were not already in the library.` : '')
+    showFolders(groups, folderTarget, 'folder')
+  }
+
+  if (folderGroups) {
+    const selected = folderGroups.filter((group) => folderOn[group.name] !== false)
+    const save = (targetId: string | null) => {
+      void player.buildPlaylistsFromFolders(selected, targetId).then(() => setFolderGroups(null))
+    }
+    return (
+      <section className="view">
+        <button type="button" className="text-btn" onClick={() => setFolderGroups(null)}>
+          Back
+        </button>
+        <h2>{pickerKind === 'album' ? 'Albums' : 'Folders'}</h2>
+        <ul className="list">
+          {folderGroups.map((group) => {
+            const count = group.nativeFiles.length + group.trackIds.length
+            const on = folderOn[group.name] !== false
+            return (
+              <li key={group.name}>
+                <button
+                  type="button"
+                  className="row-main"
+                  aria-pressed={on}
+                  onClick={() => setFolderOn((prev) => ({ ...prev, [group.name]: !on }))}
+                >
+                  <span>
+                    <span className="row-title">{on ? '✓ ' : ''}{group.name}</span>
+                    <span className="row-sub">{count} songs</span>
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        <div className="add-row">
+          <button type="button" className="big" disabled={selected.length === 0} onClick={() => save(null)}>
+            New playlist for each
+          </button>
+          {player.playlists.length > 0 && (
+            <>
+              <select value={existingId} onChange={(event) => setExistingId(event.target.value)} aria-label="Existing playlist">
+                {player.playlists.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="big ghost" disabled={selected.length === 0 || !existingId} onClick={() => save(existingId)}>
+                Add to playlist
+              </button>
+            </>
+          )}
+        </div>
+      </section>
+    )
+  }
+
   if (!playlist) {
     return (
       <section className="view">
@@ -84,7 +230,22 @@ export function PlaylistsView() {
           <button type="submit" className="big" data-testid="playlist-create">
             Create
           </button>
+          <button type="button" className="big ghost" data-testid="playlist-folders" onClick={() => void pickFolders(null)}>
+            By folder
+          </button>
+          <button type="button" className="big ghost" data-testid="playlist-albums" onClick={() => openAlbums(null)}>
+            By album
+          </button>
         </form>
+        {note ? <p className="hint">{note}</p> : null}
+        <input
+          ref={folderInput}
+          className="file-input"
+          type="file"
+          multiple
+          onChange={(event) => onWebFolders(event.target.files)}
+          {...{ webkitdirectory: '', directory: '' }}
+        />
         {player.playlists.length === 0 && (
           <div className="empty">
             <p>No playlists yet.</p>
@@ -130,7 +291,14 @@ export function PlaylistsView() {
           <button type="button" className="big ghost" data-testid="playlist-add" onClick={openPicker}>
             Add songs
           </button>
+          <button type="button" className="big ghost" data-testid="playlist-add-folder" onClick={() => void pickFolders(playlist.id)}>
+            Add folder
+          </button>
+          <button type="button" className="big ghost" data-testid="playlist-add-album" onClick={() => openAlbums(playlist.id)}>
+            Add album
+          </button>
         </div>
+        {note ? <p className="hint">{note}</p> : null}
       </div>
       <ul className="list" ref={listRef}>
         {shownEntries.map((entry, position) => {

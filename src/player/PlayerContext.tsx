@@ -28,7 +28,8 @@ import {
   type SavedPlayer,
 } from '../db/db'
 import { isAudioFileName, titleFromFileName } from '../lib/audioKind'
-import { isKittyNative, nativeArtworkUrl, nativePlayback, type NativeQueueTrack } from '../native/playback'
+import { isKittyNative, nativeArtworkUrl, nativePlayback, type NativeFile, type NativeQueueTrack } from '../native/playback'
+import { sortPlaylistTracks, uniquePlaylistName } from '../lib/playlistFolders'
 import { applyBorrow, planBorrow } from '../lib/borrow'
 import { readMetadataFile } from '../lib/metadata'
 import { prefersAppCopies } from '../lib/pickers'
@@ -102,6 +103,10 @@ interface PlayerContextValue {
   renamePlaylist: (id: string, name: string) => Promise<void>
   deletePlaylistById: (id: string) => Promise<void>
   addToPlaylist: (playlistId: string, trackIds: string[]) => Promise<void>
+  buildPlaylistsFromFolders: (
+    groups: { name: string; nativeFiles: NativeFile[]; trackIds: string[] }[],
+    targetPlaylistId: string | null,
+  ) => Promise<void>
   removeFromPlaylist: (playlistId: string, index: number) => Promise<void>
   movePlaylistTrack: (playlistId: string, from: number, to: number) => Promise<void>
   reimportFiles: (files: File[]) => Promise<void>
@@ -1181,7 +1186,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           updatedAt: Date.now(),
         }
         await putPlaylist(playlist)
-        setPlaylists((prev) => [...prev, playlist].sort((a, b) => a.name.localeCompare(b.name)))
+        const nextList = [...playlistsRef.current, playlist].sort((a, b) => a.name.localeCompare(b.name))
+        playlistsRef.current = nextList
+        setPlaylists(nextList)
         return playlist.id
       },
       renamePlaylist: async (id, name) => {
@@ -1196,6 +1203,121 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       deletePlaylistById: async (id) => {
         await deletePlaylist(id)
         setPlaylists((prev) => prev.filter((item) => item.id !== id))
+      },
+      buildPlaylistsFromFolders: async (groups, targetPlaylistId) => {
+        const chosen = groups.filter((group) => group.nativeFiles.length > 0 || group.trackIds.length > 0)
+        if (!chosen.length) {
+          flash('No songs in those folders.')
+          return
+        }
+        const ensureNative = async (files: NativeFile[]): Promise<Track[]> => {
+          const byUri = new Map(
+            tracksRef.current.filter((track) => track.nativeUri).map((track) => [track.nativeUri as string, track]),
+          )
+          const created: Track[] = []
+          const found: Track[] = []
+          for (const file of files) {
+            if (!file.uri) continue
+            const existing = byUri.get(file.uri)
+            if (existing) {
+              found.push(existing)
+              continue
+            }
+            const named = titleFromFileName(file.name || 'song')
+            const track: Track = {
+              id: crypto.randomUUID(),
+              title: file.title.trim() || named.title,
+              artist: file.artist.trim(),
+              album: file.album.trim(),
+              albumArtist: '',
+              trackNo: named.trackNo,
+              year: '',
+              genre: file.genre?.trim() || '',
+              duration: file.durationMs > 0 ? file.durationMs / 1000 : null,
+              fileName: file.name || 'song',
+              mime: 'audio/*',
+              size: file.size || 0,
+              dedupeKey: file.uri,
+              storage: 'native',
+              nativeUri: file.uri,
+              artworkPath: file.artworkPath || undefined,
+              hasArt: Boolean(file.artworkPath),
+              artMime: file.artworkPath ? 'image/jpeg' : null,
+              addedAt: Date.now(),
+            }
+            await putTrackBundle(track, null, null, null)
+            byUri.set(file.uri, track)
+            created.push(track)
+            found.push(track)
+          }
+          if (!created.length) return found
+          const merged = await fillBorrowedTags([...tracksRef.current, ...created])
+          const nextTracks = merged.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+          tracksRef.current = nextTracks
+          setTracks(nextTracks)
+          const byId = new Map(nextTracks.map((track) => [track.id, track]))
+          return found.map((track) => byId.get(track.id) ?? track)
+        }
+        const ordered = chosen.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+        const tracksFor = async (group: (typeof ordered)[number]) => {
+          const nativeTracks = sortPlaylistTracks(await ensureNative(group.nativeFiles))
+          const known = group.trackIds
+            .map((id) => tracksRef.current.find((track) => track.id === id))
+            .filter((track): track is Track => Boolean(track))
+          return [...nativeTracks, ...sortPlaylistTracks(known)]
+        }
+        if (targetPlaylistId) {
+          const playlist = playlistsRef.current.find((item) => item.id === targetPlaylistId)
+          if (!playlist) return
+          const ids: string[] = []
+          for (const group of ordered) ids.push(...(await tracksFor(group)).map((track) => track.id))
+          const seen = new Set(playlist.trackIds)
+          const trackIdsNext = playlist.trackIds.slice()
+          for (const id of ids) {
+            if (!seen.has(id)) {
+              seen.add(id)
+              trackIdsNext.push(id)
+            }
+          }
+          if (trackIdsNext.length === playlist.trackIds.length) {
+            flash(`Already in ${playlist.name}`)
+            return
+          }
+          const next = { ...playlist, trackIds: trackIdsNext, updatedAt: Date.now() }
+          const previous = playlistsRef.current
+          const updated = previous.map((item) => (item.id === targetPlaylistId ? next : item))
+          playlistsRef.current = updated
+          setPlaylists(updated)
+          flash(`Added to ${playlist.name}`)
+          try {
+            await putPlaylist(next)
+          } catch {
+            playlistsRef.current = previous
+            setPlaylists(previous)
+            flash('Could not save that playlist.')
+          }
+          return
+        }
+        let made = 0
+        for (const group of ordered) {
+          const tracks = await tracksFor(group)
+          if (!tracks.length) continue
+          const playlist: Playlist = {
+            id: crypto.randomUUID(),
+            name: uniquePlaylistName(group.name, playlistsRef.current.map((item) => item.name)),
+            trackIds: tracks.map((track) => track.id),
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          }
+          await putPlaylist(playlist)
+          const nextList = [...playlistsRef.current, playlist].sort((a, b) => a.name.localeCompare(b.name))
+          playlistsRef.current = nextList
+          setPlaylists(nextList)
+          made += 1
+        }
+        if (made === 0) flash('No songs in those folders.')
+        else if (made === 1) flash('Playlist saved.')
+        else flash(`Saved ${made} playlists.`)
       },
       addToPlaylist: async (playlistId, trackIds) => {
         const playlist = playlistsRef.current.find((item) => item.id === playlistId)
