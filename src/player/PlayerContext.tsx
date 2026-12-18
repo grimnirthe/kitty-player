@@ -179,6 +179,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const urls = useRef(new Map<string, string>())
   const loadedId = useRef<string | null>(null)
   const notedArt = useRef(new Set<string>())
+  const skippedCovers = useRef(new Set<string>())
   const failStreak = useRef(0)
   const resumeRef = useRef<{ id: string; position: number } | null>(null)
   const toastTimer = useRef(0)
@@ -1280,6 +1281,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       artUrlFor: async (id) => {
         const track = tracksRef.current.find((item) => item.id === id)
         if (track?.artworkPath) return nativeArtworkUrl(track.artworkPath)
+        if (skippedCovers.current.has(id)) return null
+        if (isKittyNative() && track?.nativeUri) {
+          const path = await nativePlayback.ensureCover(track.nativeUri, track.id)
+          if (!path) {
+            skippedCovers.current.add(id)
+            return null
+          }
+          const next = { ...track, artworkPath: path, hasArt: true, artMime: 'image/jpeg' }
+          tracksRef.current = tracksRef.current.map((item) => (item.id === id ? next : item))
+          void updateTrack(next).catch(() => {})
+          return nativeArtworkUrl(path)
+        }
         const cached = cachedArtUrl(id)
         if (cached) return cached
         const blob = await getArtBlob(id)

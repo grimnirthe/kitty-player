@@ -2,8 +2,6 @@ package ai.violetechoes.kittyplayer
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -23,11 +21,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import kotlin.concurrent.thread
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 @CapacitorPlugin(
@@ -148,8 +142,8 @@ class KittyPlaybackPlugin : Plugin() {
                     .setAlbumTitle(NowPlayingText.clip(row.optString("album")))
                 val durationMs = row.optLong("durationMs", 0L)
                 if (durationMs > 0) meta.setDurationMs(durationMs)
-                // The picture stays a path. Bytes are added later for the playing song only.
-                CoverArt.extrasFor(row.optString("artworkPath"))?.let { meta.setExtras(it) }
+                // The picture stays a path. One small cover is made later for the playing song only.
+                CoverArt.extrasFor(row.optString("artworkPath"), uri)?.let { meta.setExtras(it) }
                 items.add(
                     MediaItem.Builder()
                         .setUri(uri)
@@ -326,6 +320,21 @@ class KittyPlaybackPlugin : Plugin() {
         call.resolve(JSObject().put("text", DebugLog.lastCrash(context)))
     }
 
+    @PluginMethod
+    fun ensureCover(call: PluginCall) {
+        val uri = call.getString("uri").orEmpty()
+        val key = call.getString("key").orEmpty().ifBlank { uri }
+        if (uri.isBlank()) {
+            call.resolve(JSObject().put("artworkPath", ""))
+            return
+        }
+        val appContext = context.applicationContext
+        thread(name = "paw-cover", isDaemon = true) {
+            val path = CoverArt.ensureCached(appContext, uri, key).orEmpty()
+            call.resolve(JSObject().put("artworkPath", path))
+        }
+    }
+
     private fun scanTree(appContext: android.content.Context, tree: Uri): List<JSObject> {
         val root = DocumentFile.fromTreeUri(appContext, tree) ?: return emptyList()
         val found = ArrayList<DocumentFile>()
@@ -353,12 +362,7 @@ class KittyPlaybackPlugin : Plugin() {
                 row.put("genre", retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE) ?: "")
                 val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                 row.put("durationMs", duration)
-                val picture = retriever.embeddedPicture
-                if (picture != null) {
-                    val path = writeArtwork(appContext, uri.toString(), picture)
-                    if (path != null) row.put("artworkPath", path)
-                }
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 DebugLog.log(appContext, "skipped ${name}: ${error.javaClass.simpleName}")
             } finally {
                 try {
@@ -390,35 +394,4 @@ class KittyPlaybackPlugin : Plugin() {
             name.endsWith(".opus") || name.endsWith(".aiff") || name.endsWith(".aif")
     }
 
-    private fun writeArtwork(appContext: android.content.Context, key: String, bytes: ByteArray): String? {
-        val bitmap = try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            var sample = 1
-            val longestBound = max(bounds.outWidth, bounds.outHeight)
-            while (longestBound / sample > 512) sample *= 2
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-        } catch (error: Throwable) {
-            DebugLog.log(appContext, "artwork decode failed ${error.javaClass.simpleName}")
-            null
-        } ?: return null
-        val longest = max(bitmap.width, bitmap.height).coerceAtLeast(1)
-        val scaled = if (longest > 512) {
-            val ratio = 512f / longest
-            Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).roundToInt().coerceAtLeast(1), (bitmap.height * ratio).roundToInt().coerceAtLeast(1), true)
-        } else {
-            bitmap
-        }
-        return try {
-            val dir = File(appContext.cacheDir, "kitty-art")
-            dir.mkdirs()
-            val file = File(dir, key.hashCode().toUInt().toString() + ".jpg")
-            FileOutputStream(file).use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-            if (scaled !== bitmap) bitmap.recycle()
-            file.absolutePath
-        } catch (error: Throwable) {
-            DebugLog.log(appContext, "artwork save failed ${error.javaClass.simpleName}")
-            null
-        }
-    }
 }

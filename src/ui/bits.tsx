@@ -22,16 +22,31 @@ export function Cover({
   track,
   className,
 }: {
-  track: Pick<Track, 'id' | 'hasArt' | 'title'> | null
+  track: Pick<Track, 'id' | 'hasArt' | 'title' | 'nativeUri'> | null
   className?: string
 }) {
   const player = usePlayer()
   const playerRef = useRef(player)
   playerRef.current = player
+  const holder = useRef<HTMLSpanElement>(null)
+  const [visible, setVisible] = useState(false)
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
+    const node = holder.current
+    if (!node) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setVisible(true)
+      },
+      { rootMargin: '240px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [track?.id])
+  useEffect(() => {
     let alive = true
-    if (!track?.hasArt) {
+    if (!visible || !track?.id) return
+    if (!track.hasArt && !track.nativeUri) {
       setUrl(null)
       return
     }
@@ -43,17 +58,14 @@ export function Cover({
     return () => {
       alive = false
     }
-  }, [track?.hasArt, track?.id])
+  }, [visible, track?.hasArt, track?.id, track?.nativeUri])
 
   const classes = ['cover', className].filter(Boolean).join(' ')
-  if (!url) {
-    return (
-      <span className={`placeholder ${classes}`}>
-        <CatMark />
-      </span>
-    )
-  }
-  return <img className={classes} src={url} alt="" />
+  return (
+    <span ref={holder} className={url ? classes : `placeholder ${classes}`}>
+      {url ? <img src={url} alt="" /> : <CatMark />}
+    </span>
+  )
 }
 
 export function Sheet({
