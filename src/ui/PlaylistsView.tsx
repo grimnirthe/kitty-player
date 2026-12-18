@@ -209,34 +209,38 @@ export function PlaylistsView() {
   if (!playlist) {
     return (
       <section className="view">
-        <form
-          className="add-row"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void player.createPlaylist(name).then((id) => {
-              if (id) {
-                setName('')
-                openPlaylist(id)
-              }
-            })
-          }}
-        >
-          <input
-            data-testid="playlist-name"
-            value={name}
-            placeholder="New playlist name"
-            onChange={(event) => setName(event.target.value)}
-          />
-          <button type="submit" className="big" data-testid="playlist-create">
-            Create
-          </button>
-          <button type="button" className="big ghost" data-testid="playlist-folders" onClick={() => void pickFolders(null)}>
-            By folder
-          </button>
-          <button type="button" className="big ghost" data-testid="playlist-albums" onClick={() => openAlbums(null)}>
-            By album
-          </button>
-        </form>
+        <div className="playlist-create">
+          <div className="add-row">
+            <button type="button" className="big ghost" data-testid="playlist-folders" onClick={() => void pickFolders(null)}>
+              By folder
+            </button>
+            <button type="button" className="big ghost" data-testid="playlist-albums" onClick={() => openAlbums(null)}>
+              By album
+            </button>
+          </div>
+          <form
+            className="add-row playlist-name-row"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void player.createPlaylist(name).then((id) => {
+                if (id) {
+                  setName('')
+                  openPlaylist(id)
+                }
+              })
+            }}
+          >
+            <input
+              data-testid="playlist-name"
+              value={name}
+              placeholder="New playlist name"
+              onChange={(event) => setName(event.target.value)}
+            />
+            <button type="submit" className="big" data-testid="playlist-create">
+              Create
+            </button>
+          </form>
+        </div>
         {note ? <p className="hint">{note}</p> : null}
         <input
           ref={folderInput}
