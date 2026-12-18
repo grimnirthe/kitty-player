@@ -9,4 +9,10 @@ object NowPlayingText {
         val stem = if ('.' in leaf) leaf.substringBeforeLast('.') else leaf
         return stem.ifBlank { "PAW Player" }
     }
+
+    /** Lock-screen text stays short so a bad tag cannot blow up the session. */
+    fun clip(value: String, limit: Int = 180): String {
+        val trimmed = value.trim()
+        return if (trimmed.length <= limit) trimmed else trimmed.take(limit)
+    }
 }

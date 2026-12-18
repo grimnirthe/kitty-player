@@ -53,6 +53,7 @@ interface KittyPlaybackPlugin {
   playerAlive(): Promise<{ alive?: boolean }>
   debugLog(options: { line: string }): Promise<void>
   copyDebugLog(): Promise<{ text?: string }>
+  lastCrash(): Promise<{ text?: string }>
   addListener(eventName: 'state', listener: (event: NativeState) => void): Promise<PluginListenerHandle>
 }
 
@@ -100,5 +101,6 @@ export const nativePlayback = {
     return Boolean(result.alive)
   },
   copyDebugLog: async () => (await Kitty.copyDebugLog()).text ?? '',
+  lastCrash: async () => (await Kitty.lastCrash()).text ?? '',
   onState: (listener: (event: NativeState) => void) => Kitty.addListener('state', listener),
 }

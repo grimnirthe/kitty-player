@@ -82,4 +82,11 @@ class SessionAccessTest {
         assertEquals("song", NowPlayingText.title("", "primary:Music/song.flac"))
         assertEquals("PAW Player", NowPlayingText.title("", ""))
     }
+
+    @Test
+    fun aLongTagIsShortened() {
+        val huge = "x".repeat(400)
+        assertEquals(180, NowPlayingText.clip(huge).length)
+        assertEquals("Night", NowPlayingText.clip("  Night  "))
+    }
 }

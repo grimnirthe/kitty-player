@@ -135,32 +135,33 @@ class KittyPlaybackPlugin : Plugin() {
             return
         }
         val items = ArrayList<MediaItem>(rows.length())
-        for (i in 0 until rows.length()) {
-            val row = rows.get(i)
-            if (row !is JSONObject) continue
-            val uri = row.optString("uri")
-            if (uri.isEmpty()) continue
-            val fileName = row.optString("fileName").ifBlank { uri.substringAfterLast('/') }
-            val meta = MediaMetadata.Builder()
-                .setTitle(NowPlayingText.title(row.optString("title"), fileName))
-                .setArtist(row.optString("artist"))
-                .setAlbumTitle(row.optString("album"))
-            val durationMs = row.optLong("durationMs", 0L)
-            if (durationMs > 0) meta.setDurationMs(durationMs)
-            val artPath = row.optString("artworkPath")
-            if (artPath.isNotEmpty()) {
-                val file = File(artPath)
-                if (file.isFile && file.length() in 1..2_000_000) {
-                    meta.setArtworkData(file.readBytes(), MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                }
+        try {
+            for (i in 0 until rows.length()) {
+                val row = rows.get(i)
+                if (row !is JSONObject) continue
+                val uri = row.optString("uri")
+                if (uri.isEmpty()) continue
+                val fileName = row.optString("fileName").ifBlank { uri.substringAfterLast('/') }
+                val meta = MediaMetadata.Builder()
+                    .setTitle(NowPlayingText.clip(NowPlayingText.title(row.optString("title"), fileName)))
+                    .setArtist(NowPlayingText.clip(row.optString("artist")))
+                    .setAlbumTitle(NowPlayingText.clip(row.optString("album")))
+                val durationMs = row.optLong("durationMs", 0L)
+                if (durationMs > 0) meta.setDurationMs(durationMs)
+                // The picture stays a path. Bytes are added later for the playing song only.
+                CoverArt.extrasFor(row.optString("artworkPath"))?.let { meta.setExtras(it) }
+                items.add(
+                    MediaItem.Builder()
+                        .setUri(uri)
+                        .setMediaId(row.optString("id"))
+                        .setMediaMetadata(meta.build())
+                        .build(),
+                )
             }
-            items.add(
-                MediaItem.Builder()
-                    .setUri(uri)
-                    .setMediaId(row.optString("id"))
-                    .setMediaMetadata(meta.build())
-                    .build(),
-            )
+        } catch (error: Throwable) {
+            DebugLog.log(context, "setQueue list failed ${error.javaClass.simpleName}: ${error.message}")
+            call.reject("Could not start playback")
+            return
         }
         val index = call.data.optInt("index", 0).coerceIn(0, (items.size - 1).coerceAtLeast(0))
         val position = call.data.optLong("positionMs", 0L)
@@ -169,44 +170,50 @@ class KittyPlaybackPlugin : Plugin() {
         val reason = call.getString("reason") ?: "setQueue"
         DebugLog.log(context, "setQueue reason=$reason index=$index position=$position play=$play count=${items.size}")
         KittyPlayer.whenReady(context) {
-            val player = KittyPlayer.player
-            if (player == null) {
-                DebugLog.log(context, "setQueue aborted: player missing")
-                call.reject("Player did not start")
-                return@whenReady
-            }
-            if (items.isEmpty()) {
-                DebugLog.log(context, "setQueue pause+clear because the list was empty ($reason)")
-                player.pause()
-                player.clearMediaItems()
+            try {
+                val player = KittyPlayer.player
+                if (player == null) {
+                    DebugLog.log(context, "setQueue aborted: player missing")
+                    call.reject("Player did not start")
+                    return@whenReady
+                }
+                if (items.isEmpty()) {
+                    DebugLog.log(context, "setQueue pause+clear because the list was empty ($reason)")
+                    player.pause()
+                    player.clearMediaItems()
+                    call.resolve()
+                    return@whenReady
+                }
+                val same = player.mediaItemCount == items.size && items.indices.all { i ->
+                    player.getMediaItemAt(i).mediaId == items[i].mediaId
+                }
+                val replace = QueueCommands.shouldReplaceMediaItems(
+                    same,
+                    index,
+                    player.currentMediaItemIndex,
+                    position,
+                    player.currentPosition,
+                    userSeek,
+                )
+                if (replace) {
+                    DebugLog.log(context, "setQueue replace items ($reason)")
+                    player.setMediaItems(items, index, position.coerceAtLeast(0))
+                    player.prepare()
+                } else {
+                    DebugLog.log(context, "setQueue kept the current song at ${player.currentPosition}ms ($reason)")
+                }
+                player.playWhenReady = play
+                if (play) player.play() else {
+                    DebugLog.log(context, "setQueue pause ($reason)")
+                    player.pause()
+                }
+                CoverArt.schedule(context, player)
+                KittyPlayer.emit()
                 call.resolve()
-                return@whenReady
+            } catch (error: Throwable) {
+                DebugLog.log(context, "setQueue failed ${error.javaClass.simpleName}: ${error.message}")
+                call.reject("Could not start playback")
             }
-            val same = player.mediaItemCount == items.size && items.indices.all { i ->
-                player.getMediaItemAt(i).mediaId == items[i].mediaId
-            }
-            val replace = QueueCommands.shouldReplaceMediaItems(
-                same,
-                index,
-                player.currentMediaItemIndex,
-                position,
-                player.currentPosition,
-                userSeek,
-            )
-            if (replace) {
-                DebugLog.log(context, "setQueue replace items ($reason)")
-                player.setMediaItems(items, index, position.coerceAtLeast(0))
-                player.prepare()
-            } else {
-                DebugLog.log(context, "setQueue kept the current song at ${player.currentPosition}ms ($reason)")
-            }
-            player.playWhenReady = play
-            if (play) player.play() else {
-                DebugLog.log(context, "setQueue pause ($reason)")
-                player.pause()
-            }
-            KittyPlayer.emit()
-            call.resolve()
         }
     }
 
@@ -314,6 +321,11 @@ class KittyPlaybackPlugin : Plugin() {
         call.resolve(JSObject().put("text", DebugLog.text(context)))
     }
 
+    @PluginMethod
+    fun lastCrash(call: PluginCall) {
+        call.resolve(JSObject().put("text", DebugLog.lastCrash(context)))
+    }
+
     private fun scanTree(appContext: android.content.Context, tree: Uri): List<JSObject> {
         val root = DocumentFile.fromTreeUri(appContext, tree) ?: return emptyList()
         val found = ArrayList<DocumentFile>()
@@ -379,7 +391,17 @@ class KittyPlaybackPlugin : Plugin() {
     }
 
     private fun writeArtwork(appContext: android.content.Context, key: String, bytes: ByteArray): String? {
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val bitmap = try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            val longestBound = max(bounds.outWidth, bounds.outHeight)
+            while (longestBound / sample > 512) sample *= 2
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (error: Throwable) {
+            DebugLog.log(appContext, "artwork decode failed ${error.javaClass.simpleName}")
+            null
+        } ?: return null
         val longest = max(bitmap.width, bitmap.height).coerceAtLeast(1)
         val scaled = if (longest > 512) {
             val ratio = 512f / longest
@@ -387,11 +409,16 @@ class KittyPlaybackPlugin : Plugin() {
         } else {
             bitmap
         }
-        val dir = File(appContext.cacheDir, "kitty-art")
-        dir.mkdirs()
-        val file = File(dir, key.hashCode().toUInt().toString() + ".jpg")
-        FileOutputStream(file).use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-        if (scaled !== bitmap) bitmap.recycle()
-        return file.absolutePath
+        return try {
+            val dir = File(appContext.cacheDir, "kitty-art")
+            dir.mkdirs()
+            val file = File(dir, key.hashCode().toUInt().toString() + ".jpg")
+            FileOutputStream(file).use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+            if (scaled !== bitmap) bitmap.recycle()
+            file.absolutePath
+        } catch (error: Throwable) {
+            DebugLog.log(appContext, "artwork save failed ${error.javaClass.simpleName}")
+            null
+        }
     }
 }

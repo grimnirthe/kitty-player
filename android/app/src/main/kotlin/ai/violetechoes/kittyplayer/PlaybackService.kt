@@ -70,6 +70,7 @@ class PlaybackService : MediaSessionService() {
                 Log.i("KittyPlayer", "isPlaying=$isPlaying state=${player.playbackState} pos=${player.currentPosition}")
                 KittyPlayer.emit()
                 refreshCard("isPlaying")
+                CoverArt.schedule(applicationContext, player)
             }
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
@@ -81,6 +82,7 @@ class PlaybackService : MediaSessionService() {
                 )
                 KittyPlayer.emit()
                 refreshCard("track")
+                CoverArt.schedule(applicationContext, player)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -167,8 +169,12 @@ class PlaybackService : MediaSessionService() {
         val player = session.player
         if (player.mediaItemCount == 0 || player.playbackState == Player.STATE_IDLE) return
         val stayForeground = player.playbackState != Player.STATE_ENDED
-        DebugLog.log(applicationContext, "media card $reason title=${player.mediaMetadata.title}")
-        onUpdateNotification(session, stayForeground)
+        try {
+            DebugLog.log(applicationContext, "media card $reason title=${player.mediaMetadata.title}")
+            onUpdateNotification(session, stayForeground)
+        } catch (error: Throwable) {
+            DebugLog.log(applicationContext, "media card failed $reason ${error.javaClass.simpleName}: ${error.message}")
+        }
     }
 
     private fun ensureChannel() {
@@ -200,6 +206,7 @@ class PlaybackService : MediaSessionService() {
             DebugLog.log(applicationContext, "startForeground ok from $reason")
         } catch (error: Exception) {
             DebugLog.log(applicationContext, "startForeground FAILED from $reason ${error.javaClass.simpleName}: ${error.message}")
+            if (error.javaClass.name.endsWith("ForegroundServiceStartNotAllowedException")) return
             throw error
         }
     }

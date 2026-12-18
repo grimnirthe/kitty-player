@@ -30,4 +30,5 @@ class QueueCommandsTest {
     fun logLineKeepsTheTimeAndReason() {
         assertEquals("1500 pause from lock screen", QueueCommands.formatLog(1500, "pause from lock screen"))
     }
+
 }
