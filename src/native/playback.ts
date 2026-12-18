@@ -10,6 +10,7 @@ export interface NativeFile {
   genre?: string
   durationMs: number
   artworkPath: string
+  folder?: string
 }
 
 export interface NativeQueueTrack {
@@ -34,6 +35,7 @@ export interface NativeState {
 
 interface KittyPlaybackPlugin {
   pickFolder(): Promise<{ cancelled?: boolean; tracks?: NativeFile[] }>
+  pickAlbumFolders(): Promise<{ cancelled?: boolean; tracks?: NativeFile[] }>
   setQueue(options: {
     tracks: NativeQueueTrack[]
     index: number
@@ -78,6 +80,7 @@ function caller(name: string): string {
 
 export const nativePlayback = {
   pickFolder: () => Kitty.pickFolder(),
+  pickAlbumFolders: () => Kitty.pickAlbumFolders(),
   setQueue: (options: Parameters<KittyPlaybackPlugin['setQueue']>[0]) => {
     const reason = options.reason ?? caller('setQueue')
     void Kitty.debugLog({ line: `js setQueue ${reason}` }).catch(() => {})

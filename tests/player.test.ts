@@ -3,6 +3,7 @@ import { titleFromFileName } from '../src/lib/audioKind'
 import { applyBorrow, baseTitle, planBorrow } from '../src/lib/borrow'
 import { matchLinkedTrack } from '../src/lib/relink'
 import { groupAlbums } from '../src/lib/group'
+import { albumsFromLibrary, groupByFolder, sortPlaylistTracks, uniquePlaylistName } from '../src/lib/playlistFolders'
 import { parseMetadata } from '../src/lib/metadata'
 import {
   applyShuffle,
@@ -303,5 +304,33 @@ describe('relink', () => {
 
   it('does not guess when the name is shared and the size matches none', () => {
     expect(matchLinkedTrack({ name: 'Song.mp3', size: 99 }, linked, new Set())).toBeUndefined()
+  })
+})
+
+describe('playlist folders', () => {
+  it('orders by track number, then file name', () => {
+    const songs = [
+      { trackNo: null, fileName: 'b.mp3' },
+      { trackNo: 2, fileName: '02.mp3' },
+      { trackNo: 1, fileName: '10-late.mp3' },
+      { trackNo: 1, fileName: '01-early.mp3' },
+    ]
+    expect(sortPlaylistTracks(songs).map((song) => song.fileName)).toEqual(['01-early.mp3', '10-late.mp3', '02.mp3', 'b.mp3'])
+  })
+
+  it('groups files by their folder and avoids a taken playlist name', () => {
+    expect(groupByFolder([{ folder: 'Zed' }, { folder: 'Ames' }, { folder: 'Ames' }]).map((group) => group.name)).toEqual(['Ames', 'Zed'])
+    expect(uniquePlaylistName('Ames', ['Ames', 'Ames 2'])).toBe('Ames 3')
+  })
+
+  it('lists albums from the album tag, track number then file name', () => {
+    const albums = albumsFromLibrary([
+      { id: 'b', album: 'Night', trackNo: 2, fileName: '02.mp3' },
+      { id: 'a', album: 'Night', trackNo: 1, fileName: '01.mp3' },
+      { id: 'c', album: '  ', trackNo: 1, fileName: 'loose.mp3' },
+      { id: 'd', album: 'Day', trackNo: 1, fileName: 'a.mp3' },
+    ])
+    expect(albums.map((album) => album.name)).toEqual(['Day', 'Night'])
+    expect(albums[1].trackIds).toEqual(['a', 'b'])
   })
 })

@@ -42,14 +42,22 @@ class KittyPlaybackPlugin : Plugin() {
 
     @PluginMethod
     fun pickFolder(call: PluginCall) {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+        startActivityForResult(call, treeIntent(), "folderPicked")
+    }
+
+    @PluginMethod
+    fun pickAlbumFolders(call: PluginCall) {
+        startActivityForResult(call, treeIntent(), "albumFoldersPicked")
+    }
+
+    private fun treeIntent(): Intent {
+        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
             )
         }
-        startActivityForResult(call, intent, "folderPicked")
     }
 
     @ActivityCallback
@@ -72,6 +80,42 @@ class KittyPlaybackPlugin : Plugin() {
             DebugLog.log(context, "folder permission saved")
         } catch (error: SecurityException) {
             DebugLog.log(context, "folder permission FAILED ${error.message}")
+            call.reject("Could not keep permission for that folder")
+            return
+        }
+        val appContext = context
+        thread {
+            val tracks = try {
+                scanTree(appContext, uri)
+            } catch (error: Exception) {
+                DebugLog.crash(appContext, Thread.currentThread(), error)
+                call.reject("Could not read that folder")
+                return@thread
+            }
+            val list = JSArray()
+            for (track in tracks) list.put(track)
+            val payload = JSObject()
+            payload.put("cancelled", false)
+            payload.put("tracks", list)
+            call.resolve(payload)
+        }
+    }
+
+    @ActivityCallback
+    private fun albumFoldersPicked(call: PluginCall, result: androidx.activity.result.ActivityResult) {
+        if (result.resultCode != Activity.RESULT_OK) {
+            call.resolve(JSObject().put("cancelled", true))
+            return
+        }
+        val uri = result.data?.data
+        if (uri == null) {
+            call.resolve(JSObject().put("cancelled", true))
+            return
+        }
+        try {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (error: SecurityException) {
+            DebugLog.log(context, "playlist folder permission FAILED ${error.message}")
             call.reject("Could not keep permission for that folder")
             return
         }
@@ -337,10 +381,12 @@ class KittyPlaybackPlugin : Plugin() {
 
     private fun scanTree(appContext: android.content.Context, tree: Uri): List<JSObject> {
         val root = DocumentFile.fromTreeUri(appContext, tree) ?: return emptyList()
-        val found = ArrayList<DocumentFile>()
-        walk(root, found)
+        val found = ArrayList<Placed>()
+        val rootName = root.name?.takeIf { it.isNotBlank() } ?: "Folder"
+        collectAudio(root, rootName, found)
         val out = ArrayList<JSObject>(found.size)
-        for (file in found) {
+        for (placed in found) {
+            val file = placed.file
             val uri = file.uri
             val name = file.name ?: continue
             val row = JSObject()
@@ -353,6 +399,7 @@ class KittyPlaybackPlugin : Plugin() {
             row.put("genre", "")
             row.put("durationMs", 0)
             row.put("artworkPath", "")
+            row.put("folder", placed.folder)
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(appContext, uri)
@@ -376,13 +423,19 @@ class KittyPlaybackPlugin : Plugin() {
         return out
     }
 
-    private fun walk(doc: DocumentFile, out: MutableList<DocumentFile>) {
+    private class Placed(val file: DocumentFile, val folder: String)
+
+    private fun collectAudio(doc: DocumentFile, folder: String, out: MutableList<Placed>) {
         if (doc.isDirectory) {
             val children = doc.listFiles() ?: return
-            for (child in children) walk(child, out)
+            val here = doc.name?.takeIf { it.isNotBlank() } ?: folder
+            for (child in children) {
+                if (child.isDirectory) collectAudio(child, child.name?.takeIf { it.isNotBlank() } ?: here, out)
+                else if (isAudio(child)) out.add(Placed(child, here))
+            }
             return
         }
-        if (isAudio(doc)) out.add(doc)
+        if (isAudio(doc)) out.add(Placed(doc, folder))
     }
 
     private fun isAudio(doc: DocumentFile): Boolean {
