@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- The song library and its covers are large. A reinstall starts empty. -->
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="root" path="cache" />
+    <exclude domain="file" path="kitty-art" />
+</full-backup-content>

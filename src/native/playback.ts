@@ -53,10 +53,14 @@ interface KittyPlaybackPlugin {
   playerAlive(): Promise<{ alive?: boolean }>
   debugLog(options: { line: string }): Promise<void>
   copyDebugLog(): Promise<{ text?: string }>
+  lastCrash(): Promise<{ text?: string }>
+  ensureCover(options: { uri: string; key: string }): Promise<{ artworkPath?: string }>
   addListener(eventName: 'state', listener: (event: NativeState) => void): Promise<PluginListenerHandle>
 }
 
 const Kitty = registerPlugin<KittyPlaybackPlugin>('KittyPlayback')
+
+let coverQueue: Promise<unknown> = Promise.resolve()
 
 export function isKittyNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
@@ -100,5 +104,11 @@ export const nativePlayback = {
     return Boolean(result.alive)
   },
   copyDebugLog: async () => (await Kitty.copyDebugLog()).text ?? '',
+  lastCrash: async () => (await Kitty.lastCrash()).text ?? '',
+  ensureCover: (uri: string, key: string) => {
+    const job = coverQueue.then(() => Kitty.ensureCover({ uri, key }))
+    coverQueue = job.then(() => undefined, () => undefined)
+    return job.then((result) => result.artworkPath ?? '')
+  },
   onState: (listener: (event: NativeState) => void) => Kitty.addListener('state', listener),
 }

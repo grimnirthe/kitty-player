@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="app_webview" />
+        <exclude domain="root" path="cache" />
+        <exclude domain="file" path="kitty-art" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="app_webview" />
+        <exclude domain="root" path="cache" />
+        <exclude domain="file" path="kitty-art" />
+    </device-transfer>
+</data-extraction-rules>

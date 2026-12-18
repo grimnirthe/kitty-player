@@ -45,6 +45,14 @@ object DebugLog {
         log(context, "CRASH thread=${thread.name} ${error.javaClass.name}: ${error.message}\n$writer")
     }
 
+    fun lastCrash(context: Context): String {
+        val text = text(context)
+        val marker = "CRASH thread="
+        val start = text.lastIndexOf(marker)
+        if (start < 0) return ""
+        return text.substring(start).lineSequence().firstOrNull()?.take(240).orEmpty()
+    }
+
     fun text(context: Context): String {
         val onDisk = try {
             val saved = file(context)

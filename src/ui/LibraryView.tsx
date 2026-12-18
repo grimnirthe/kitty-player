@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { displayAlbum, displayArtist, groupAlbums, groupArtists } from '../lib/group'
 import { formatBytes, formatTime } from '../lib/format'
 import { canPickDirectory, canPickFiles, filesFromInput, pickAudioDirectory, pickAudioFiles } from '../lib/pickers'
@@ -591,8 +591,13 @@ export function LibraryView() {
 
 function CrashLogLink() {
   const [note, setNote] = useState('')
+  const [lastCrash, setLastCrash] = useState('')
+  useEffect(() => {
+    void nativePlayback.lastCrash().then(setLastCrash).catch(() => {})
+  }, [])
   return (
     <p className="crash-log-line">
+      {lastCrash ? <span className="hint">{lastCrash}</span> : null}
       <button
         type="button"
         data-testid="copy-crash-log"
@@ -608,7 +613,7 @@ function CrashLogLink() {
           })()
         }}
       >
-        Copy crash log
+        {lastCrash ? 'Copy last crash' : 'Copy crash log'}
       </button>
       {note ? <span className="hint">{note}</span> : null}
     </p>
